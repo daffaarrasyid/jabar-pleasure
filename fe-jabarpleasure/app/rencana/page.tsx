@@ -12,7 +12,7 @@ import ActiveTripScreen from '@/components/itinerary/ActiveTripScreen';
 import { TripItem } from '@/components/history/historyData';
 import Toast from '@/components/ui/Toast';
 import { createItinerary, deleteItinerary, completeItinerary } from '@/lib/api';
-import { fetchOptimizedRoadRoute } from '@/lib/routing';
+import { fetchRoadRoute } from '@/lib/routing';
 import { getAuthToken, removeAuthToken, getUserTripHistoryKey, getUserActiveTripKey } from '@/lib/auth';
 import { consumeWishlistItinerarySeed } from '@/lib/wishlistSeed';
 import { getStoredUserLocation } from '@/lib/locationStorage';
@@ -326,7 +326,7 @@ export default function RencanaPage() {
                   .map((d: any) => parseInt(d.id, 10))
                   .filter((id: number) => !isNaN(id));
 
-                // Pre-calculate real OSRM road route geometry in optimized stop order
+                // Pre-calculate real OSRM road route geometry following the exact current waypoint order
                 let routeGeojson: any = null;
                 try {
                   const originCoord: [number, number] = [formDeparture.lat || -6.595, formDeparture.lng || 106.7972];
@@ -338,7 +338,7 @@ export default function RencanaPage() {
                     ]);
 
                   if (destCoords.length > 0) {
-                    const roadRes = await fetchOptimizedRoadRoute(originCoord, destCoords);
+                    const roadRes = await fetchRoadRoute([originCoord, ...destCoords]);
                     if ((roadRes?.geojson?.coordinates?.length ?? 0) >= 2) {
                       routeGeojson = {
                         type: 'Feature',

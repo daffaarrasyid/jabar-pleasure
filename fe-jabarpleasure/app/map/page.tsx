@@ -420,7 +420,18 @@ export default function MapPage() {
             showToast('Rencana perjalanan berhasil disimpan!', 'success');
             setCurrentScreen('saved-plan');
           }}
-          onStartTrip={() => {
+          onStartTrip={(activeWaypoints?: RouteWaypoint[]) => {
+            if (activeWaypoints && activeWaypoints.length > 0 && !activeItinerary) {
+              setFormDestinations(
+                activeWaypoints.map((w) => ({
+                  id: w.id,
+                  name: w.name,
+                  category: w.address,
+                  lat: w.lat,
+                  lng: w.lng,
+                }))
+              );
+            }
             const now = new Date();
             const timeStr = `${now.getHours().toString().padStart(2, '0')}.${now.getMinutes().toString().padStart(2, '0')} WIB`;
             setTripStartTime(timeStr);
@@ -444,7 +455,18 @@ export default function MapPage() {
           planTitle={summaryTitle}
           waypoints={summaryWaypoints}
           onBackToRencana={() => setCurrentScreen('itinerary')}
-          onStartTrip={() => {
+          onStartTrip={(activeWaypoints?: RouteWaypoint[]) => {
+            if (activeWaypoints && activeWaypoints.length > 0 && !activeItinerary) {
+              setFormDestinations(
+                activeWaypoints.map((w) => ({
+                  id: w.id,
+                  name: w.name,
+                  category: w.address,
+                  lat: w.lat,
+                  lng: w.lng,
+                }))
+              );
+            }
             const now = new Date();
             const timeStr = `${now.getHours().toString().padStart(2, '0')}.${now.getMinutes().toString().padStart(2, '0')} WIB`;
             setTripStartTime(timeStr);

@@ -7,10 +7,13 @@ import {
   Pencil,
   Check,
   AlertTriangle,
-  Sparkles,
+  ArrowUpDown,
+  Loader2,
+  RotateCcw,
 } from 'lucide-react';
 import AppHeader from '@/components/layout/AppHeader';
 import BottomNav, { NavTabId } from '@/components/layout/BottomNav';
+import { fetchOptimizedRoadRoute } from '@/lib/routing';
 
 const ItineraryRouteMap = dynamic(
   () => import('@/components/itinerary/ItineraryRouteMap'),
@@ -124,42 +127,61 @@ export default function ItinerarySummaryScreen({
     }
   }
   const [totalKm, setTotalKm] = useState<number>(3.1);
-  const [isRouteOptimized, setIsRouteOptimized] = useState<boolean>(false);
+  const [isSortingNearest, setIsSortingNearest] = useState<boolean>(false);
+  const [isSortedNearest, setIsSortedNearest] = useState<boolean>(false);
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [showSaveModal, setShowSaveModal] = useState<boolean>(false);
   const [showStartModal, setShowStartModal] = useState<boolean>(false);
 
-  const handleWaypointsOptimized = (orderedIds: string[]) => {
-    setRouteList((prev) => {
-      const byId = new Map(prev.map((w) => [w.id, w]));
-      const reordered: RouteWaypoint[] = [];
-      orderedIds.forEach((id, idx) => {
-        const item = byId.get(id);
-        if (item) {
-          reordered.push({
-            ...item,
-            orderNumber: idx + 1,
-            role:
-              idx === 0
-                ? 'Destinasi pertama'
-                : idx === 1
-                ? 'Destinasi kedua'
-                : `Destinasi ke-${idx + 1}`,
-          });
+  const applyWaypointSequence = (ordered: RouteWaypoint[]) => {
+    return ordered.map((item, idx) => ({
+      ...item,
+      orderNumber: idx + 1,
+      role:
+        idx === 0
+          ? 'Destinasi pertama'
+          : idx === 1
+          ? 'Destinasi kedua'
+          : `Destinasi ke-${idx + 1}`,
+    }));
+  };
+
+  const handleSortNearest = async () => {
+    if (routeList.length < 2 || isSortingNearest) return;
+    setIsSortingNearest(true);
+    try {
+      const originPoint: [number, number] = [originLat, originLng];
+      const stopPoints: [number, number][] = routeList.map((wp, idx) => [
+        wp.lat ?? -6.5976 - idx * 0.012,
+        wp.lng ?? 106.801 + (idx % 2 === 0 ? 0.01 : -0.01),
+      ]);
+
+      const optimized = await fetchOptimizedRoadRoute(originPoint, stopPoints);
+      const reordered = optimized.orderedIndices
+        .map((idx) => routeList[idx])
+        .filter((item): item is RouteWaypoint => Boolean(item));
+
+      routeList.forEach((item) => {
+        if (!reordered.some((r) => r.id === item.id)) {
+          reordered.push(item);
         }
       });
-      // Preserve any unmapped items safely at end
-      prev.forEach((item) => {
-        if (!orderedIds.includes(item.id)) {
-          reordered.push({
-            ...item,
-            orderNumber: reordered.length + 1,
-          });
-        }
-      });
-      return reordered;
-    });
-    setIsRouteOptimized(true);
+
+      setRouteList(applyWaypointSequence(reordered));
+      if (optimized.distanceKm > 0) {
+        setTotalKm(optimized.distanceKm);
+      }
+      setIsSortedNearest(true);
+    } catch (err) {
+      console.warn('Failed to sort route nearest-to-farthest:', err);
+    } finally {
+      setIsSortingNearest(false);
+    }
+  };
+
+  const handleResetOriginalOrder = () => {
+    setRouteList(applyWaypointSequence(waypoints));
+    setIsSortedNearest(false);
   };
 
   const handleTabChange = (tab: NavTabId) => {
@@ -272,7 +294,7 @@ export default function ItinerarySummaryScreen({
           )}
         </div>
 
-        {/* Real Leaflet WebGIS Map Component with OSRM Road Polyline */}
+        {/* Real Leaflet WebGIS Map Component with OSRM Road Polyline (follows current routeList order) */}
         <div className="mb-4">
           <ItineraryRouteMap
             origin={{
@@ -281,8 +303,7 @@ export default function ItinerarySummaryScreen({
               lng: originLng,
             }}
             waypoints={routeList}
-            autoOptimize={!isAlreadySaved}
-            onWaypointsOptimized={handleWaypointsOptimized}
+            autoOptimize={false}
             onRouteCalculated={(dist) => {
               if (dist > 0) setTotalKm(dist);
             }}
@@ -291,21 +312,47 @@ export default function ItinerarySummaryScreen({
 
         {/* Rute Perjalanan Card */}
         <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-[0_2px_8px_rgba(0,0,0,0.02)] mb-3.5">
-          <div className="flex items-center justify-between mb-3 gap-2">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
               <h3 className="text-sm font-bold text-gray-900">
                 Rute perjalanan
               </h3>
-              {isRouteOptimized && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
-                  <Sparkles className="w-3 h-3" />
-                  Rute Optimal
-                </span>
-              )}
+              <span className="text-[11px] text-gray-400 font-medium">
+                {routeList.length} destinasi {isSortedNearest ? '· Diurutkan dari terdekat' : '· Sesuai urutan pilihan'}
+              </span>
             </div>
-            <span className="text-[11px] text-gray-400 font-medium">
-              {routeList.length} destinasi
-            </span>
+
+            {routeList.length >= 2 && (
+              <div className="flex items-center gap-1.5">
+                {isSortedNearest && (
+                  <button
+                    type="button"
+                    onClick={handleResetOriginalOrder}
+                    disabled={isSortingNearest}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                    title="Kembalikan ke urutan awal pilihan Anda"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Urutan Awal</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleSortNearest}
+                  disabled={isSortingNearest}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#4941EC] text-[11px] font-bold transition-all active:scale-95 cursor-pointer disabled:opacity-60 shadow-2xs"
+                  title="Urutkan rute perjalanan dari lokasi terdekat hingga terjauh"
+                >
+                  {isSortingNearest ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ArrowUpDown className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isSortingNearest ? 'Mengurutkan...' : 'Urutkan Terdekat'}</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Connected Waypoints Timeline */}
