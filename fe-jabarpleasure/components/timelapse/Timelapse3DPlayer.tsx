@@ -92,6 +92,8 @@ export default function Timelapse3DPlayer({
   const speedMultiplierRef = useRef<number>(1);
   const lastTimestampRef = useRef<number | null>(null);
   const currentBearingRef = useRef<number>(0);
+  const camBearingRef = useRef<number>(0);
+  const camZoomRef = useRef<number>(15.8);
   const routeLineStringRef = useRef<GeoJSON.Feature<GeoJSON.LineString> | null>(null);
   const totalRouteLengthKmRef = useRef<number>(1);
   const carRoadStopCoordRef = useRef<[number, number] | null>(null);
@@ -107,6 +109,7 @@ export default function Timelapse3DPlayer({
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
   const [activeStop, setActiveStop] = useState<TimelapseStop | null>(null);
   const [pinScreenPos, setPinScreenPos] = useState<{ x: number; y: number } | null>(null);
+  const [containerBounds, setContainerBounds] = useState<{ width: number; height: number } | null>(null);
   const [isMapLoaded, setIsMapLoaded] = useState<boolean>(false);
 
   // Total km for celebration
@@ -136,14 +139,18 @@ export default function Timelapse3DPlayer({
       if (idx === 0) {
         stopsDistances.push(0);
       } else {
+        const prevDist = stopsDistances[idx - 1] ?? 0;
+        let dist: number;
         try {
           const pt = turf.point(stop.coordinates);
           const snapped = turf.nearestPointOnLine(line, pt, { units: 'kilometers' });
-          const dist = snapped.properties.location ?? (idx / data.stops.length) * totalLen;
-          stopsDistances.push(Math.min(totalLen, Math.max(0.01, dist)));
+          dist = snapped.properties.location ?? (idx / Math.max(1, data.stops.length - 1)) * totalLen;
         } catch {
-          stopsDistances.push((idx / data.stops.length) * totalLen);
+          dist = (idx / Math.max(1, data.stops.length - 1)) * totalLen;
         }
+        // Guarantee monotonic order along route polyline even on multi-stop loops
+        const minAllowed = Math.min(totalLen, prevDist + 0.02);
+        stopsDistances.push(Math.min(totalLen, Math.max(minAllowed, dist)));
       }
     });
 
@@ -323,6 +330,10 @@ export default function Timelapse3DPlayer({
     if (!map || !activeStop) return;
     const pos = map.project(activeStop.coordinates);
     setPinScreenPos({ x: pos.x, y: pos.y });
+    if (mapContainerRef.current) {
+      const rect = mapContainerRef.current.getBoundingClientRect();
+      setContainerBounds({ width: rect.width, height: rect.height });
+    }
   }, [activeStop]);
 
   useEffect(() => {
@@ -473,16 +484,16 @@ export default function Timelapse3DPlayer({
           el.innerHTML = '✓';
         }
 
-        // Ease camera to center destination & car in middle of viewport
+        // Ease camera to position destination pin in lower-middle so popup stays well inside viewport
         const map = mapRef.current;
         if (map && stop) {
           map.flyTo({
             center: stop.coordinates,
-            zoom: 16.5,
-            pitch: 48,
-            bearing: currentBearingRef.current,
-            offset: [0, 0], // Center destination stop and car in the middle of the screen
-            duration: 1000,
+            zoom: 15.8,
+            pitch: 45,
+            bearing: camBearingRef.current,
+            offset: [0, 95],
+            duration: 900,
             essential: true,
           });
         }
@@ -514,20 +525,44 @@ export default function Timelapse3DPlayer({
         lastTimestampRef.current = now;
       }
 
-      const deltaSeconds = Math.min((now - lastTimestampRef.current) / 1000, 0.08);
+      const deltaSeconds = Math.min((now - lastTimestampRef.current) / 1000, 0.05);
       lastTimestampRef.current = now;
 
-      // TravelBoast Fast Timelapse: entire trip completes in ~20 seconds at 1x
-      const TIMELAPSE_BASE_SECONDS = 20;
+      // Per-segment adaptive pacing so multi-stop (up to 5 destinations) stays smooth and readable along curves
+      const currIdx = currentStopIndexRef.current;
+      const nextStopIdx = currIdx + 1;
+      const segStartDist = stopDistancesRef.current[currIdx] ?? 0;
+      const targetStopDist = stopDistancesRef.current[nextStopIdx] ?? totalLengthKm;
+      const segLenKm = Math.max(0.05, targetStopDist - segStartDist);
+      const segDurationSec = Math.min(11.5, Math.max(4.5, 4.0 + segLenKm * 0.14));
+      const baseSpeedKmPerSec = segLenKm / segDurationSec;
+
+      const currentDist = distanceProgressRef.current;
+      const clampedCurrent = Math.min(totalLengthKm - 0.001, Math.max(0, currentDist));
+
+      // Adaptive lookahead scales with speed so turns anticipate road geometry cleanly
+      const lookaheadStep = Math.min(0.28, Math.max(0.035, baseSpeedKmPerSec * 0.055));
+      let lookaheadBearing = currentBearingRef.current;
+      try {
+        const curPt = turf.along(line, clampedCurrent, { units: 'kilometers' });
+        const aheadPt = turf.along(
+          line,
+          Math.min(totalLengthKm - 0.0001, clampedCurrent + lookaheadStep),
+          { units: 'kilometers' }
+        );
+        lookaheadBearing = turf.bearing(curPt, aheadPt);
+      } catch {
+        // Keep current bearing
+      }
+
+      const preTurnDiff = ((lookaheadBearing - currentBearingRef.current + 540) % 360) - 180;
+      const cornerFactor = Math.max(0.6, 1 - Math.min(0.4, Math.abs(preTurnDiff) / 140));
+
       const speedKmPerSecond =
-        (totalLengthKm / TIMELAPSE_BASE_SECONDS) * speedMultiplierRef.current;
+        baseSpeedKmPerSec * cornerFactor * speedMultiplierRef.current;
 
       const nextDistance = distanceProgressRef.current + speedKmPerSecond * deltaSeconds;
       distanceProgressRef.current = nextDistance;
-
-      // Check if arrived at next destination stop
-      const nextStopIdx = currentStopIndexRef.current + 1;
-      const targetStopDist = stopDistancesRef.current[nextStopIdx] ?? totalLengthKm;
 
       if (nextDistance >= targetStopDist) {
         distanceProgressRef.current = targetStopDist;
@@ -569,8 +604,8 @@ export default function Timelapse3DPlayer({
         return;
       }
 
-      // Lookahead coordinate for road tangent bearing (32m ahead for sharp responsive cornering)
-      const lookaheadDist = Math.min(totalLengthKm - 0.0001, clampedDist + 0.032);
+      // Tangent bearing at updated position with speed-adaptive lookahead
+      const lookaheadDist = Math.min(totalLengthKm - 0.0001, clampedDist + lookaheadStep);
       let targetBearing = currentBearingRef.current;
       try {
         const ahead = turf.along(line, lookaheadDist, { units: 'kilometers' });
@@ -579,10 +614,18 @@ export default function Timelapse3DPlayer({
         // Keep current bearing
       }
 
-      // Smooth adaptive bearing rotation for hairpin and sharp turns
+      // Smooth adaptive car bearing rotation + gentler camera bearing follow
       const bearingDiff = ((targetBearing - currentBearingRef.current + 540) % 360) - 180;
-      const turnRate = Math.min(0.28, 0.18 + Math.abs(bearingDiff) * 0.001);
+      const turnRate = Math.min(0.24, 0.12 + Math.abs(bearingDiff) * 0.0012);
       currentBearingRef.current = normalizeAngle(currentBearingRef.current + bearingDiff * turnRate);
+
+      const camBearingDiff = ((currentBearingRef.current - camBearingRef.current + 540) % 360) - 180;
+      camBearingRef.current = normalizeAngle(camBearingRef.current + camBearingDiff * 0.12);
+
+      // Adaptive chase zoom so long highway stretches pull out smoothly and stay in sync with road
+      const targetZoom =
+        speedKmPerSecond > 4.5 ? 14.3 : speedKmPerSecond > 2.2 ? 15.0 : 15.8;
+      camZoomRef.current += (targetZoom - camZoomRef.current) * 0.05;
 
       // Update 3D car position, rotation, corner banking & wheel spin
       if (carMarkerRef.current) {
@@ -610,14 +653,12 @@ export default function Timelapse3DPlayer({
         }
       }
 
-      // Smooth 3D chase camera (pitch 65 degrees, following behind car)
-      map.easeTo({
+      // Frame-synchronized chase camera without tween overhead
+      map.jumpTo({
         center: currentCoord,
-        bearing: currentBearingRef.current,
-        pitch: 65,
-        zoom: 16.5,
-        duration: 0,
-        essential: false,
+        bearing: camBearingRef.current,
+        pitch: 60,
+        zoom: camZoomRef.current,
       });
 
       animFrameIdRef.current = requestAnimationFrame(animateDriving);
@@ -668,11 +709,11 @@ export default function Timelapse3DPlayer({
     if (map) {
       map.flyTo({
         center: carCoord,
-        zoom: 16.5,
-        pitch: 65,
-        bearing: currentBearingRef.current,
+        zoom: camZoomRef.current || 15.8,
+        pitch: 60,
+        bearing: camBearingRef.current,
         offset: [0, 0],
-        duration: 950,
+        duration: 850,
         essential: true,
       });
 
@@ -694,6 +735,9 @@ export default function Timelapse3DPlayer({
     currentStopIndexRef.current = 0;
     pendingArrivalRef.current = null;
     pendingFinishRef.current = false;
+    currentBearingRef.current = 0;
+    camBearingRef.current = 0;
+    camZoomRef.current = 15.8;
     setCurrentStopIndex(0);
     setActiveStop(null);
     setPinScreenPos(null);
@@ -794,7 +838,7 @@ export default function Timelapse3DPlayer({
               ? 'Selesai'
               : stage === 'RETURN_TO_CAR'
               ? 'Kembali ke Rute...'
-              : `Destinasi ${currentStopIndex + 1}/${data.stops.length}`}
+              : `Destinasi ${currentStopIndex > 0 ? currentStopIndex : 1}/${Math.max(1, data.stops.length - 1)}`}
           </span>
           <h1 className="text-white font-bold text-xs sm:text-sm truncate drop-shadow-md mt-0.5">
             {data.title || 'Flyover Perjalanan'}
@@ -838,6 +882,7 @@ export default function Timelapse3DPlayer({
           stopIndex={currentStopIndex}
           totalStops={data.stops.length}
           screenPos={pinScreenPos}
+          containerBounds={containerBounds}
           onAdvance={handleAdvanceFromStop}
           autoAdvanceSeconds={5}
         />

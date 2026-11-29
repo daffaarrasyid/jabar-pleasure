@@ -17,6 +17,7 @@ interface TimelapseFloatingCardProps {
   stopIndex: number;
   totalStops: number;
   screenPos: { x: number; y: number } | null;
+  containerBounds?: { width: number; height: number } | null;
   onAdvance: () => void;
   autoAdvanceSeconds?: number;
 }
@@ -26,6 +27,7 @@ export default function TimelapseFloatingCard({
   stopIndex,
   totalStops,
   screenPos,
+  containerBounds,
   onAdvance,
   autoAdvanceSeconds = 5,
 }: TimelapseFloatingCardProps) {
@@ -65,20 +67,40 @@ export default function TimelapseFloatingCard({
 
   const hasMedia = Array.isArray(stop.media) && stop.media.length > 0;
   const firstMedia = hasMedia ? stop.media[0] : null;
+  const totalDestinations = Math.max(1, totalStops - 1);
+  const displayStopNum = stopIndex > 0 ? stopIndex : 1;
 
-  // Safe fallback if screenPos is not yet calculated
+  const viewportW = containerBounds?.width || (typeof window !== 'undefined' ? window.innerWidth : 400);
+  const viewportH = containerBounds?.height || (typeof window !== 'undefined' ? window.innerHeight : 760);
+  const horizontalMargin = 12;
+  const cardWidth = Math.min(312, Math.max(240, viewportW - horizontalMargin * 2));
+  const halfW = cardWidth / 2;
+  const minAnchorY = hasMedia ? 320 : 255;
+
+  const clampedX = screenPos
+    ? Math.max(halfW + horizontalMargin, Math.min(viewportW - halfW - horizontalMargin, screenPos.x))
+    : viewportW / 2;
+  const clampedY = screenPos
+    ? Math.max(minAnchorY, Math.min(viewportH - 28, screenPos.y - 22))
+    : viewportH * 0.42;
+  const caretOffset = screenPos
+    ? Math.max(-halfW + 24, Math.min(halfW - 24, screenPos.x - clampedX))
+    : 0;
+
   const cardStyle: React.CSSProperties = screenPos
     ? {
         position: 'absolute',
-        left: `${screenPos.x}px`,
-        top: `${screenPos.y - 22}px`,
+        left: `${clampedX}px`,
+        top: `${clampedY}px`,
+        width: `${cardWidth}px`,
         transform: 'translate(-50%, -100%)',
         zIndex: 50,
       }
     : {
         position: 'fixed',
         left: '50%',
-        top: '35%',
+        top: '40%',
+        width: `${cardWidth}px`,
         transform: 'translate(-50%, -50%)',
         zIndex: 50,
       };
@@ -94,7 +116,7 @@ export default function TimelapseFloatingCard({
         onMouseEnter={() => setIsPaused(true)}
         onMouseLeave={() => setIsPaused(false)}
         style={cardStyle}
-        className="w-[290px] sm:w-[320px] select-none pointer-events-auto"
+        className="select-none pointer-events-auto"
       >
         {/* Main Floating Card Container */}
         <div className="relative bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_18px_42px_rgba(0,0,0,0.38)] border border-white/60 overflow-hidden flex flex-col">
@@ -129,7 +151,7 @@ export default function TimelapseFloatingCard({
                   <span>{stop.media.length} media</span>
                 </span>
                 <span className="bg-[#4941EC]/90 text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
-                  Stop {stopIndex + 1}/{totalStops}
+                  Stop {displayStopNum}/{totalDestinations}
                 </span>
               </div>
 
@@ -151,12 +173,12 @@ export default function TimelapseFloatingCard({
                     {stop.category || 'Destinasi Wisata'}
                   </span>
                   <span className="text-[10px] text-gray-500 font-medium">
-                    Pemberhentian ke-{stopIndex + 1}
+                    Pemberhentian ke-{displayStopNum}
                   </span>
                 </div>
               </div>
               <span className="bg-white/80 text-[#4941EC] text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#4941EC]/20 shadow-2xs">
-                {stopIndex + 1}/{totalStops}
+                {displayStopNum}/{totalDestinations}
               </span>
             </div>
           )}
@@ -203,7 +225,12 @@ export default function TimelapseFloatingCard({
         </div>
 
         {/* Downward Speech Bubble Caret pointing directly to the map pin */}
-        <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-4 h-4 bg-white/95 rotate-45 border-r border-b border-gray-200/60 shadow-xs pointer-events-none" />
+        {screenPos && (
+          <div
+            className="absolute -bottom-2 -translate-x-1/2 w-4 h-4 bg-white/95 rotate-45 border-r border-b border-gray-200/60 shadow-xs pointer-events-none"
+            style={{ left: `calc(50% + ${caretOffset}px)` }}
+          />
+        )}
       </motion.div>
     </AnimatePresence>
   );
