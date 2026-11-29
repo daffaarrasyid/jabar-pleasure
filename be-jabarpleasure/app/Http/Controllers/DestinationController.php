@@ -3,11 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Models\Destination;
+use App\Models\RegencyCity;
 use App\Models\User;
+use App\Services\DestinationImageService;
 use App\Services\NotificationService;
+use App\Services\RegencyResolverService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class DestinationController extends Controller
@@ -325,10 +329,29 @@ class DestinationController extends Controller
     }
 
     /**
+     * List all West Java regencies & cities for dynamic dropdowns.
+     */
+    public function regencies(): JsonResponse
+    {
+        $regencies = RegencyCity::select('id', 'name', 'alt_name')
+            ->orderBy('name', 'asc')
+            ->get();
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $regencies,
+        ]);
+    }
+
+    /**
      * Store a new destination directly (Admin action) and broadcast to all users.
      */
-    public function store(Request $request, NotificationService $notificationService): JsonResponse
-    {
+    public function store(
+        Request $request,
+        NotificationService $notificationService,
+        RegencyResolverService $regencyResolver,
+        DestinationImageService $imageService
+    ): JsonResponse {
         $validated = $request->validate([
             'name' => 'required|string|max:200',
             'category_id' => 'required|integer|exists:categories,id',
@@ -340,9 +363,13 @@ class DestinationController extends Controller
             'latitude' => 'required|numeric|between:-11.0,6.0',
             'longitude' => 'required|numeric|between:95.0,141.0',
             'cover_image' => 'nullable|string|max:255',
+            'image' => 'nullable|image|max:2048',
+        ], [
+            'image.max' => 'Ukuran foto sampul maksimal 2MB.',
+            'image.image' => 'File foto sampul harus berupa gambar (JPG, PNG, WebP).',
         ]);
 
-        $baseSlug = Str::slug($validated['name']);
+        $baseSlug = Str::slug($validated['name']) ?: 'destinasi-jabar';
         $slug = $baseSlug;
         $counter = 1;
         while (Destination::where('slug', $slug)->exists()) {
@@ -353,26 +380,47 @@ class DestinationController extends Controller
         $lng = (float) $validated['longitude'];
         $lat = (float) $validated['latitude'];
 
+        $regencyId = !empty($validated['regency_id'])
+            ? (int) $validated['regency_id']
+            : $regencyResolver->resolveRegencyId($lng, $lat);
+
+        $coverImage = $validated['cover_image'] ?? null;
+        if ($request->hasFile('image')) {
+            $coverImage = $imageService->storeCoverImage($request->file('image'));
+        }
+
         $destination = new Destination();
-        $destination->name = $validated['name'];
+        $destination->name = trim($validated['name']);
         $destination->slug = $slug;
-        $destination->category_id = $validated['category_id'];
-        $destination->regency_id = $validated['regency_id'] ?? null;
+        $destination->category_id = (int) $validated['category_id'];
+        $destination->regency_id = $regencyId;
         $destination->description = $validated['description'] ?? null;
         $destination->address = $validated['address'] ?? null;
-        $destination->price_range = $validated['price_range'] ?? 'Menyesuaikan';
-        $destination->opening_hours = $validated['opening_hours'] ?? 'Setiap Hari';
-        $destination->cover_image = $validated['cover_image'] ?? null;
+        $destination->price_range = !empty($validated['price_range']) ? $validated['price_range'] : 'Menyesuaikan';
+        $destination->opening_hours = !empty($validated['opening_hours']) ? $validated['opening_hours'] : 'Setiap Hari';
+        $destination->cover_image = $coverImage;
         $destination->location = DB::raw("ST_SetSRID(ST_MakePoint({$lng}, {$lat}), 4326)");
         $destination->save();
 
-        // Broadcast to all users
-        $broadcastCount = $notificationService->broadcastNewDestination($destination);
+        // Broadcast to all users safely
+        $broadcastCount = 0;
+        try {
+            $broadcastCount = $notificationService->broadcastNewDestination($destination);
+        } catch (\Throwable $e) {
+            Log::warning('Broadcast notification failed on destination store', [
+                'destination_id' => $destination->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        $freshDestination = Destination::withCoordinates()
+            ->with(['category', 'regency'])
+            ->find($destination->id);
 
         return response()->json([
             'status' => 'success',
             'message' => "Destinasi '{$destination->name}' berhasil ditambahkan dan disiarkan ke {$broadcastCount} pengguna.",
-            'data' => $destination->load(['category', 'regency']),
+            'data' => $freshDestination,
         ], 201);
     }
 
@@ -418,9 +466,13 @@ class DestinationController extends Controller
     /**
      * Admin update: Update an existing destination.
      */
-    public function adminUpdate(Request $request, int|string $id): JsonResponse
-    {
-        $destination = Destination::find($id);
+    public function adminUpdate(
+        Request $request,
+        int|string $id,
+        RegencyResolverService $regencyResolver,
+        DestinationImageService $imageService
+    ): JsonResponse {
+        $destination = Destination::withCoordinates()->find($id);
         if (!$destination) {
             return response()->json([
                 'status' => 'error',
@@ -432,6 +484,7 @@ class DestinationController extends Controller
             'name' => 'sometimes|required|string|max:200',
             'category_id' => 'sometimes|required|integer|exists:categories,id',
             'regency_id' => 'nullable|integer|exists:regencies_cities,id',
+            'auto_detect_regency' => 'nullable|boolean',
             'description' => 'nullable|string',
             'address' => 'nullable|string',
             'price_range' => 'nullable|string|max:50',
@@ -439,16 +492,17 @@ class DestinationController extends Controller
             'latitude' => 'nullable|numeric|between:-11.0,6.0',
             'longitude' => 'nullable|numeric|between:95.0,141.0',
             'cover_image' => 'nullable|string|max:255',
+            'image' => 'nullable|image|max:2048',
+        ], [
+            'image.max' => 'Ukuran foto sampul maksimal 2MB.',
+            'image.image' => 'File foto sampul harus berupa gambar (JPG, PNG, WebP).',
         ]);
 
         if (isset($validated['name'])) {
-            $destination->name = $validated['name'];
+            $destination->name = trim($validated['name']);
         }
         if (isset($validated['category_id'])) {
-            $destination->category_id = $validated['category_id'];
-        }
-        if (array_key_exists('regency_id', $validated)) {
-            $destination->regency_id = $validated['regency_id'];
+            $destination->category_id = (int) $validated['category_id'];
         }
         if (array_key_exists('description', $validated)) {
             $destination->description = $validated['description'];
@@ -462,14 +516,32 @@ class DestinationController extends Controller
         if (array_key_exists('opening_hours', $validated)) {
             $destination->opening_hours = $validated['opening_hours'];
         }
-        if (array_key_exists('cover_image', $validated)) {
-            $destination->cover_image = $validated['cover_image'];
-        }
 
+        $coordsChanged = false;
         if (isset($validated['latitude']) && isset($validated['longitude'])) {
             $lng = (float) $validated['longitude'];
             $lat = (float) $validated['latitude'];
+            $prevLat = (float) ($destination->latitude ?? 0);
+            $prevLng = (float) ($destination->longitude ?? 0);
+            $coordsChanged = abs($lat - $prevLat) > 0.0001 || abs($lng - $prevLng) > 0.0001;
             $destination->location = DB::raw("ST_SetSRID(ST_MakePoint({$lng}, {$lat}), 4326)");
+        }
+
+        if (!empty($validated['auto_detect_regency']) && isset($lng, $lat)) {
+            $destination->regency_id = $regencyResolver->resolveRegencyId($lng, $lat);
+        } elseif (!empty($validated['regency_id'])) {
+            $destination->regency_id = (int) $validated['regency_id'];
+        } elseif ($coordsChanged && isset($lng, $lat)) {
+            $destination->regency_id = $regencyResolver->resolveRegencyId($lng, $lat);
+        }
+
+        if ($request->hasFile('image')) {
+            $destination->cover_image = $imageService->storeCoverImage(
+                $request->file('image'),
+                $destination->cover_image
+            );
+        } elseif (array_key_exists('cover_image', $validated)) {
+            $destination->cover_image = $validated['cover_image'];
         }
 
         $destination->save();

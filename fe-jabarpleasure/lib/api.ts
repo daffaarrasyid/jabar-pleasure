@@ -57,6 +57,37 @@ export interface ApiCategory {
   icon_url: string | null;
 }
 
+export interface ApiRegency {
+  id: number;
+  name: string;
+  alt_name?: string | null;
+}
+
+/**
+ * Clear cached destination lists in sessionStorage so newly approved/edited POIs appear immediately.
+ */
+export function invalidateDestinationCaches(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const k = sessionStorage.key(i);
+      if (k && (k.startsWith('jp_cached_') || k.startsWith('jp_destinations'))) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => sessionStorage.removeItem(k));
+  } catch {
+    // ignore
+  }
+}
+
+function shouldFallbackToPublic(err: unknown): boolean {
+  const status = (err as { status?: number } | null)?.status;
+  // Never mask 422 validation errors or 404 resource-not-found with a blind fallback
+  return status === undefined || status === 401 || status === 403 || status >= 500;
+}
+
 export async function fetchApi<T = any>(
   endpoint: string,
   options: RequestInit = {}
@@ -102,7 +133,10 @@ export async function fetchApi<T = any>(
         window.location.href = '/auth';
       }
     }
-    throw new Error(data.message || `Request failed with status ${response.status}`);
+    throw Object.assign(
+      new Error(data.message || `Request failed with status ${response.status}`),
+      { status: response.status }
+    );
   }
 
   return data;
@@ -184,6 +218,33 @@ export async function getDestinations(params: {
 export async function getCategories(): Promise<ApiCategory[]> {
   const res = await fetchApi<ApiCategory[]>('/categories');
   return res.data || [];
+}
+
+/**
+ * Fetch all West Java regencies/cities list
+ */
+export async function getRegencies(): Promise<ApiRegency[]> {
+  const res = await fetchApi<ApiRegency[]>('/regencies');
+  return res.data || [];
+}
+
+/**
+ * Resolve a Google Maps URL (including shortlinks like maps.app.goo.gl) via backend
+ */
+export async function resolveGoogleMapsUrl(url: string): Promise<{
+  latitude: number;
+  longitude: number;
+  resolved_url: string;
+}> {
+  const res = await fetchApi<{
+    latitude: number;
+    longitude: number;
+    resolved_url: string;
+  }>('/submissions/resolve-gmaps', {
+    method: 'POST',
+    body: JSON.stringify({ url }),
+  });
+  return res.data;
 }
 
 /**
@@ -604,41 +665,48 @@ export async function submitPoiDestination(payload: {
   name: string;
   category_name?: string;
   category_id?: number;
-  latitude: number;
-  longitude: number;
+  location_method?: 'gps' | 'gmaps';
+  gmaps_url?: string;
+  latitude?: number;
+  longitude?: number;
   description?: string;
   price_range?: string;
   opening_hours?: string;
   evidence_image?: string;
   image?: File | null;
 }): Promise<any> {
-  let body: BodyInit;
-  if (payload.image instanceof File) {
-    const formData = new FormData();
-    formData.append('name', payload.name);
-    if (payload.category_name) formData.append('category_name', payload.category_name);
-    if (payload.category_id) formData.append('category_id', String(payload.category_id));
-    formData.append('latitude', String(payload.latitude));
-    formData.append('longitude', String(payload.longitude));
-    if (payload.description) formData.append('description', payload.description);
-    if (payload.price_range) formData.append('price_range', payload.price_range);
-    if (payload.opening_hours) formData.append('opening_hours', payload.opening_hours);
-    formData.append('image', payload.image);
-    body = formData;
-  } else {
-    body = JSON.stringify(payload);
-  }
+  const buildBody = (): BodyInit => {
+    if (payload.image instanceof File) {
+      const formData = new FormData();
+      formData.append('name', payload.name);
+      if (payload.category_name) formData.append('category_name', payload.category_name);
+      if (payload.category_id) formData.append('category_id', String(payload.category_id));
+      if (payload.location_method) formData.append('location_method', payload.location_method);
+      if (payload.gmaps_url) formData.append('gmaps_url', payload.gmaps_url);
+      if (payload.latitude !== undefined) formData.append('latitude', String(payload.latitude));
+      if (payload.longitude !== undefined) formData.append('longitude', String(payload.longitude));
+      if (payload.description) formData.append('description', payload.description);
+      if (payload.price_range) formData.append('price_range', payload.price_range);
+      if (payload.opening_hours) formData.append('opening_hours', payload.opening_hours);
+      formData.append('image', payload.image);
+      return formData;
+    }
+    return JSON.stringify(payload);
+  };
 
   try {
     const res = await fetchApi('/submissions', {
       method: 'POST',
-      body,
+      body: buildBody(),
     });
     return res.data;
-  } catch {
+  } catch (err) {
+    if (!shouldFallbackToPublic(err)) {
+      throw err;
+    }
     const res = await fetchApi('/submissions-public', {
       method: 'POST',
-      body,
+      body: buildBody(),
     });
     return res.data;
   }
@@ -696,7 +764,13 @@ export async function getAdminSubmissionsPaginated(params: {
  */
 export async function approveSubmission(
   id: number | string,
-  optionsOrNote?: string | { adminNote?: string; latitude?: number; longitude?: number }
+  optionsOrNote?: string | {
+    adminNote?: string;
+    latitude?: number;
+    longitude?: number;
+    price_range?: string;
+    opening_hours?: string;
+  }
 ): Promise<any> {
   const payload: Record<string, any> = {};
   if (typeof optionsOrNote === 'string') {
@@ -705,6 +779,8 @@ export async function approveSubmission(
     if (optionsOrNote.adminNote !== undefined) payload.admin_note = optionsOrNote.adminNote;
     if (optionsOrNote.latitude !== undefined) payload.latitude = optionsOrNote.latitude;
     if (optionsOrNote.longitude !== undefined) payload.longitude = optionsOrNote.longitude;
+    if (optionsOrNote.price_range !== undefined) payload.price_range = optionsOrNote.price_range;
+    if (optionsOrNote.opening_hours !== undefined) payload.opening_hours = optionsOrNote.opening_hours;
   }
 
   try {
@@ -712,12 +788,17 @@ export async function approveSubmission(
       method: 'POST',
       body: JSON.stringify(payload),
     });
+    invalidateDestinationCaches();
     return res.data;
-  } catch {
+  } catch (err) {
+    if (!shouldFallbackToPublic(err)) {
+      throw err;
+    }
     const res = await fetchApi(`/admin/submissions-public/${id}/approve`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+    invalidateDestinationCaches();
     return res.data;
   }
 }
@@ -893,13 +974,11 @@ export async function getAdminDestinationsPaginated(params: {
   }
 }
 
-/**
- * Create a new destination (Admin action)
- */
-export async function createAdminDestination(payload: {
+export interface AdminDestinationPayload {
   name: string;
   category_id: number;
   regency_id?: number;
+  auto_detect_regency?: boolean;
   description?: string;
   address?: string;
   price_range?: string;
@@ -907,18 +986,56 @@ export async function createAdminDestination(payload: {
   latitude: number;
   longitude: number;
   cover_image?: string;
-}): Promise<ApiDestination> {
+  image?: File | null;
+}
+
+function buildAdminDestinationRequest(
+  payload: Partial<AdminDestinationPayload>,
+  isUpdate = false
+): { method: string; body: BodyInit } {
+  if (payload.image instanceof File) {
+    const formData = new FormData();
+    if (isUpdate) formData.append('_method', 'PUT');
+    if (payload.name !== undefined) formData.append('name', payload.name);
+    if (payload.category_id !== undefined) formData.append('category_id', String(payload.category_id));
+    if (payload.regency_id !== undefined) formData.append('regency_id', String(payload.regency_id));
+    if (payload.auto_detect_regency !== undefined) {
+      formData.append('auto_detect_regency', payload.auto_detect_regency ? '1' : '0');
+    }
+    if (payload.description !== undefined) formData.append('description', payload.description);
+    if (payload.address !== undefined) formData.append('address', payload.address);
+    if (payload.price_range !== undefined) formData.append('price_range', payload.price_range);
+    if (payload.opening_hours !== undefined) formData.append('opening_hours', payload.opening_hours);
+    if (payload.latitude !== undefined) formData.append('latitude', String(payload.latitude));
+    if (payload.longitude !== undefined) formData.append('longitude', String(payload.longitude));
+    formData.append('image', payload.image);
+    return { method: 'POST', body: formData };
+  }
+
+  const jsonPayload = { ...payload };
+  delete jsonPayload.image;
+  return {
+    method: isUpdate ? 'PUT' : 'POST',
+    body: JSON.stringify(jsonPayload),
+  };
+}
+
+/**
+ * Create a new destination (Admin action)
+ */
+export async function createAdminDestination(payload: AdminDestinationPayload): Promise<ApiDestination> {
+  const req = buildAdminDestinationRequest(payload, false);
   try {
-    const res = await fetchApi<ApiDestination>('/admin/destinations', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    const res = await fetchApi<ApiDestination>('/admin/destinations', req);
+    invalidateDestinationCaches();
     return res.data;
-  } catch {
-    const res = await fetchApi<ApiDestination>('/admin/destinations-public', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+  } catch (err) {
+    if (!shouldFallbackToPublic(err)) {
+      throw err;
+    }
+    const retryReq = buildAdminDestinationRequest(payload, false);
+    const res = await fetchApi<ApiDestination>('/admin/destinations-public', retryReq);
+    invalidateDestinationCaches();
     return res.data;
   }
 }
@@ -928,30 +1045,20 @@ export async function createAdminDestination(payload: {
  */
 export async function updateAdminDestination(
   id: number | string,
-  payload: Partial<{
-    name: string;
-    category_id: number;
-    regency_id?: number;
-    description?: string;
-    address?: string;
-    price_range?: string;
-    opening_hours?: string;
-    latitude: number;
-    longitude: number;
-    cover_image?: string;
-  }>
+  payload: Partial<AdminDestinationPayload>
 ): Promise<ApiDestination> {
+  const req = buildAdminDestinationRequest(payload, true);
   try {
-    const res = await fetchApi<ApiDestination>(`/admin/destinations/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
+    const res = await fetchApi<ApiDestination>(`/admin/destinations/${id}`, req);
+    invalidateDestinationCaches();
     return res.data;
-  } catch {
-    const res = await fetchApi<ApiDestination>(`/admin/destinations-public/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
+  } catch (err) {
+    if (!shouldFallbackToPublic(err)) {
+      throw err;
+    }
+    const retryReq = buildAdminDestinationRequest(payload, true);
+    const res = await fetchApi<ApiDestination>(`/admin/destinations-public/${id}`, retryReq);
+    invalidateDestinationCaches();
     return res.data;
   }
 }
@@ -964,11 +1071,16 @@ export async function deleteAdminDestination(id: number | string): Promise<boole
     const res = await fetchApi(`/admin/destinations/${id}`, {
       method: 'DELETE',
     });
+    invalidateDestinationCaches();
     return res.status === 'success';
-  } catch {
+  } catch (err) {
+    if (!shouldFallbackToPublic(err)) {
+      throw err;
+    }
     const res = await fetchApi(`/admin/destinations-public/${id}`, {
       method: 'DELETE',
     });
+    invalidateDestinationCaches();
     return res.status === 'success';
   }
 }

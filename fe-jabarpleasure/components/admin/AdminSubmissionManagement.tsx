@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
-import dynamic from 'next/dynamic';
 import {
   Clock,
   CheckCircle2,
@@ -14,33 +13,19 @@ import {
   MapPin,
   ExternalLink,
   X,
-  Check,
   Loader2,
-  FileText,
-  ShieldCheck,
-  ImageIcon,
+  Check,
 } from 'lucide-react';
 import {
   getAdminSubmissions,
   approveSubmission,
   rejectSubmission,
 } from '@/lib/api';
-
-// Dynamic import for interactive Leaflet Map Picker to prevent SSR mismatches and minimize initial load latency
-const AdminPoiMapPicker = dynamic(
-  () => import('./AdminPoiMapPicker'),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="w-full h-56 sm:h-64 rounded-2xl bg-gray-50 border border-gray-200 flex items-center justify-center">
-        <div className="flex items-center gap-2 text-xs text-gray-400 font-medium">
-          <Loader2 className="w-4 h-4 animate-spin text-[#4941EC]" />
-          <span>Memuat peta verifikasi spasial...</span>
-        </div>
-      </div>
-    ),
-  }
-);
+import InspectionModal, {
+  PendingSubmission,
+  InspectionApprovePayload,
+  mapApiSubmissionToInspection,
+} from './InspectionModal';
 
 interface AnimatedNumberProps {
   value: number;
@@ -89,148 +74,11 @@ function AnimatedNumber({
   return <>{formatted}</>;
 }
 
-export interface DestinationSubmission {
-  id: number;
-  name: string;
-  submitter: string;
-  category: string;
-  date: string;
+export interface DestinationSubmission extends PendingSubmission {
   method: 'gps' | 'maps_link';
   locationDetail: string;
-  gmapsUrl?: string;
-  description?: string;
-  latitude: number;
-  longitude: number;
-  detectedDistrict: string;
-  userPhotoUrl?: string;
-  photoFileName?: string;
-  status: 'pending' | 'approved' | 'rejected';
   adminNotes?: string;
-  processedAt?: string;
 }
-
-// Initial realistic West Java user submissions
-const INITIAL_SUBMISSIONS: DestinationSubmission[] = [
-  {
-    id: 1,
-    name: 'Curug Tilu Leuwi Opat',
-    submitter: '@julyandre',
-    category: 'Wisata Alam & Terbuka',
-    date: '12/10/2026, 09:24 WIB',
-    method: 'gps',
-    locationDetail: 'Lat: -6.8245, Long: 107.5789',
-    latitude: -6.8245,
-    longitude: 107.5789,
-    detectedDistrict: 'Kec. Parongpong, Kab. Bandung Barat',
-    photoFileName: 'Foto_Bukti_CurugTilu.jpg',
-    status: 'pending',
-  },
-  {
-    id: 2,
-    name: 'Dago Bakery Punclut',
-    submitter: '@daffa_dev',
-    category: 'Modern & Lifestyle',
-    date: '12/10/2026, 16:45 WIB',
-    method: 'maps_link',
-    locationDetail: 'https://maps.app.goo.gl/vX9kLmA2qR8zP1',
-    latitude: -6.8452,
-    longitude: 107.6214,
-    detectedDistrict: 'Kec. Cidadap, Kota Bandung',
-    photoFileName: 'Foto_DagoBakery_Depan.jpg',
-    status: 'pending',
-  },
-  {
-    id: 3,
-    name: 'Kampung Kohod',
-    submitter: '@rifaldi_pm',
-    category: 'Rekreasi Keluarga',
-    date: '11/10/2026, 10:15 WIB',
-    method: 'gps',
-    locationDetail: 'Lat: -6.9175, Long: 107.6191',
-    latitude: -6.9175,
-    longitude: 107.6191,
-    detectedDistrict: 'Kec. Sumur Bandung, Kota Bandung',
-    photoFileName: 'Bukti_KampungKohod_Wisata.jpg',
-    status: 'pending',
-  },
-  {
-    id: 4,
-    name: 'Sanghyang Heuleut',
-    submitter: '@bintang_gis',
-    category: 'Wisata Alam & Terbuka',
-    date: '10/10/2026, 14:20 WIB',
-    method: 'gps',
-    locationDetail: 'Lat: -6.8831, Long: 107.3451',
-    latitude: -6.8831,
-    longitude: 107.3451,
-    detectedDistrict: 'Kec. Rajamandala Kulon, Kab. Bandung Barat',
-    photoFileName: 'Danau_SanghyangHeuleut.png',
-    status: 'approved',
-    processedAt: '10/10/2026, 15:30 WIB',
-  },
-  {
-    id: 5,
-    name: 'Caffe Non-Wisata',
-    submitter: '@user_test',
-    category: 'Modern & Lifestyle',
-    date: '09/10/2026, 11:05 WIB',
-    method: 'maps_link',
-    locationDetail: 'https://maps.app.goo.gl/zY8mPn1',
-    latitude: -6.23,
-    longitude: 106.85,
-    detectedDistrict: 'Di luar batas Jawa Barat (DKI Jakarta)',
-    photoFileName: 'Foto_Depan_Cafe.jpg',
-    status: 'rejected',
-    adminNotes: 'Koordinat lokasi terdeteksi berada di luar batas administratif Provinsi Jawa Barat.',
-    processedAt: '09/10/2026, 13:10 WIB',
-  },
-  {
-    id: 6,
-    name: 'Tebing Keraton',
-    submitter: '@rully_explore',
-    category: 'Wisata Alam & Terbuka',
-    date: '08/10/2026, 08:30 WIB',
-    method: 'gps',
-    locationDetail: 'Lat: -6.8339, Long: 107.6636',
-    latitude: -6.8339,
-    longitude: 107.6636,
-    detectedDistrict: 'Kec. Cimenyan, Kab. Bandung Barat',
-    photoFileName: 'Sunrise_TebingKeraton.jpg',
-    status: 'approved',
-    processedAt: '08/10/2026, 10:00 WIB',
-  },
-  {
-    id: 7,
-    name: 'Situ Cileunca Pangalengan',
-    submitter: '@anisa_trips',
-    category: 'Wisata Alam & Terbuka',
-    date: '07/10/2026, 13:40 WIB',
-    method: 'gps',
-    locationDetail: 'Lat: -7.1894, Long: 107.5542',
-    latitude: -7.1894,
-    longitude: 107.5542,
-    detectedDistrict: 'Kec. Pangalengan, Kab. Bandung',
-    photoFileName: 'Danau_SituCileunca.jpg',
-    status: 'approved',
-    processedAt: '07/10/2026, 15:15 WIB',
-  },
-  {
-    id: 8,
-    name: 'Ruko Kosong Komersial',
-    submitter: '@spam_bot',
-    category: 'Modern & Lifestyle',
-    date: '06/10/2026, 18:00 WIB',
-    method: 'maps_link',
-    locationDetail: 'https://maps.app.goo.gl/rukoSpam',
-    latitude: -6.91,
-    longitude: 107.6,
-    detectedDistrict: 'Kota Bandung',
-    photoFileName: 'Bukti_Ruko.png',
-    status: 'rejected',
-    adminNotes: 'Bukan merupakan tempat wisata rekreasi publik. Tidak memenuhi kriteria POI pariwisata.',
-    processedAt: '06/10/2026, 19:20 WIB',
-  },
-];
 
 // Helper to compute sliding window pagination numbers
 function getPageNumbers(currentPage: number, totalPages: number): (number | string)[] {
@@ -249,9 +97,14 @@ function getPageNumbers(currentPage: number, totalPages: number): (number | stri
   return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
 }
 
-export default function AdminSubmissionManagement() {
+export default function AdminSubmissionManagement({
+  onSubmissionsChanged,
+}: {
+  onSubmissionsChanged?: () => void;
+} = {}) {
   const [submissions, setSubmissions] = useState<DestinationSubmission[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isActionLoading, setIsActionLoading] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
   const [selectedMethod, setSelectedMethod] = useState<string>('all');
@@ -265,50 +118,20 @@ export default function AdminSubmissionManagement() {
     }
     try {
       const data = await getAdminSubmissions();
-      if (Array.isArray(data) && data.length > 0) {
+      if (Array.isArray(data)) {
         const mapped: DestinationSubmission[] = data.map((sub: any) => {
-          const lat = Number(sub.latitude ?? (sub.proposed_location?.coordinates ? sub.proposed_location.coordinates[1] : -6.9175));
-          const lng = Number(sub.longitude ?? (sub.proposed_location?.coordinates ? sub.proposed_location.coordinates[0] : 107.6191));
-          const rawDate = sub.created_at ? new Date(sub.created_at) : new Date();
-          const formattedDate = rawDate.toLocaleDateString('id-ID', {
-            day: '2-digit',
-            month: '2-digit',
-            year: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-          }) + ' WIB';
-
-          const gmapsMatch = sub.description ? sub.description.match(/(https?:\/\/[^\s\]]+)/i) : null;
-          const extractedLink = gmapsMatch ? gmapsMatch[1] : (sub.evidence_image?.startsWith('http') ? sub.evidence_image : null);
-          const hasLink = Boolean(extractedLink);
-
+          const base = mapApiSubmissionToInspection(sub);
           return {
-            id: sub.id,
-            name: sub.name,
-            submitter: sub.user?.name ? `@${sub.user.name}` : '@pengguna',
-            category: sub.category?.name || 'Wisata Alam & Terbuka',
-            date: formattedDate,
-            method: hasLink ? 'maps_link' : 'gps',
-            locationDetail: extractedLink || `Lat: ${lat.toFixed(4)}, Long: ${lng.toFixed(4)}`,
-            gmapsUrl: extractedLink || undefined,
-            description: sub.description,
-            latitude: lat,
-            longitude: lng,
-            detectedDistrict: sub.regency?.name || 'Jawa Barat',
-            photoFileName: sub.evidence_image && !sub.evidence_image.startsWith('http') ? sub.evidence_image.split('/').pop() : undefined,
-            status: sub.status || 'pending',
-            adminNotes: sub.admin_note,
+            ...base,
+            method: base.methodType,
+            locationDetail: base.coordsOrUrl,
+            adminNotes: base.admin_note ?? undefined,
           };
         });
         setSubmissions(mapped);
-      } else if (Array.isArray(data) && data.length === 0) {
-        setSubmissions([]);
-      } else {
-        setSubmissions(INITIAL_SUBMISSIONS);
       }
     } catch (err) {
       console.error('Failed to load submissions:', err);
-      setSubmissions(INITIAL_SUBMISSIONS);
     } finally {
       setIsLoading(false);
     }
@@ -323,17 +146,13 @@ export default function AdminSubmissionManagement() {
   const [isMethodDropdownOpen, setIsMethodDropdownOpen] = useState(false);
   const [isLimitDropdownOpen, setIsLimitDropdownOpen] = useState(false);
 
-  // Inspection Modal States
+  // Inspection Modal States (Unified reusable InspectionModal)
   const [inspectingSub, setInspectingSub] = useState<DestinationSubmission | null>(null);
-  const [showMapPreview, setShowMapPreview] = useState(true);
-  const [adminNoteInput, setAdminNoteInput] = useState('');
-  const [editLat, setEditLat] = useState<number>(0);
-  const [editLng, setEditLng] = useState<number>(0);
 
   // Toast State
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [lastAction, setLastAction] = useState<{
-    id: number;
+    id: number | string;
     prevStatus: 'pending' | 'approved' | 'rejected';
     name: string;
   } | null>(null);
@@ -401,82 +220,68 @@ export default function AdminSubmissionManagement() {
   // Open Inspection / Detail Modal
   const handleOpenInspection = (sub: DestinationSubmission) => {
     setInspectingSub(sub);
-    setEditLat(sub.latitude);
-    setEditLng(sub.longitude);
-    setAdminNoteInput(sub.adminNotes || '');
-    setShowMapPreview(true);
   };
 
   // Approve Submission via Backend
-  const handleApprove = async (id: number) => {
+  const handleApprove = async (id: number | string, payload: InspectionApprovePayload) => {
     const target = submissions.find((s) => s.id === id);
     if (!target) return;
 
+    setIsActionLoading(true);
     setLastAction({ id, prevStatus: target.status, name: target.name });
     try {
-      await approveSubmission(id, {
-        adminNote: adminNoteInput.trim() || undefined,
-        latitude: editLat,
-        longitude: editLng,
-      });
+      await approveSubmission(id, payload);
       setSubmissions((prev) =>
         prev.map((s) =>
           s.id === id
             ? {
                 ...s,
                 status: 'approved',
-                latitude: editLat,
-                longitude: editLng,
-                processedAt: new Date().toLocaleDateString('id-ID', {
-                  day: '2-digit',
-                  month: '2-digit',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                }) + ' WIB',
+                latitude: payload.latitude,
+                longitude: payload.longitude,
               }
             : s
         )
       );
       setInspectingSub(null);
-      showToast(`Pengajuan "${target.name}" disetujui & dimasukkan ke basis data publik.`);
-      loadSubmissions();
+      showToast(`Pengajuan "${target.name}" disetujui & dipublikasikan ke basis data publik.`);
+      await loadSubmissions();
+      onSubmissionsChanged?.();
     } catch (err: any) {
       showToast(err.message || 'Gagal menyetujui pengajuan.');
+    } finally {
+      setIsActionLoading(false);
     }
   };
 
   // Reject Submission via Backend
-  const handleReject = async (id: number) => {
+  const handleReject = async (id: number | string, adminNote?: string) => {
     const target = submissions.find((s) => s.id === id);
     if (!target) return;
 
+    setIsActionLoading(true);
     setLastAction({ id, prevStatus: target.status, name: target.name });
     try {
-      await rejectSubmission(id, adminNoteInput.trim() || undefined);
+      await rejectSubmission(id, adminNote);
       setSubmissions((prev) =>
         prev.map((s) =>
           s.id === id
             ? {
                 ...s,
                 status: 'rejected',
-                adminNotes: adminNoteInput.trim() || 'Lokasi tidak memenuhi kriteria verifikasi spasial.',
-                processedAt: new Date().toLocaleDateString('id-ID', {
-                  day: '2-digit',
-                  month: '2-digit',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                }) + ' WIB',
+                adminNotes: adminNote || 'Lokasi tidak memenuhi kriteria verifikasi spasial.',
               }
             : s
         )
       );
       setInspectingSub(null);
       showToast(`Pengajuan "${target.name}" ditolak.`);
-      loadSubmissions();
+      await loadSubmissions();
+      onSubmissionsChanged?.();
     } catch (err: any) {
       showToast(err.message || 'Gagal menolak pengajuan.');
+    } finally {
+      setIsActionLoading(false);
     }
   };
 
@@ -1089,288 +894,15 @@ export default function AdminSubmissionManagement() {
         </div>
       </div>
 
-      {/* ========================================================================= */}
-      {/* Detail & Validasi Pengajuan Lokasi Baru Modal (Matching Images 2 & 3)    */}
-      {/* ========================================================================= */}
-      {inspectingSub && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className="fixed inset-0 bg-black/40 backdrop-blur-xs transition-opacity"
-            onClick={() => setInspectingSub(null)}
-            aria-hidden="true"
-          />
-
-          <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-gray-100 overflow-hidden z-10 flex flex-col max-h-[90vh] animate-in fade-in zoom-in-95 duration-200">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between p-5 sm:p-6 border-b border-gray-100 bg-[#FBFBFE]">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base sm:text-lg font-semibold text-gray-900 tracking-tight">
-                    Detail & Validasi Pengajuan Lokasi Baru
-                  </h3>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#EEF2FF] text-[#4941EC] text-[10px] font-semibold">
-                    {inspectingSub.method === 'maps_link'
-                      ? 'Metode Google Maps'
-                      : 'Metode Realtime GPS'}
-                  </span>
-                </div>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Validasi spasial PostGIS dan kurasi informasi destinasi
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setInspectingSub(null)}
-                className="w-8 h-8 rounded-full bg-white hover:bg-gray-100 border border-gray-200 flex items-center justify-center text-gray-500 hover:text-gray-900 transition-colors cursor-pointer"
-                aria-label="Tutup peninjauan"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
-              {/* 1. Basic Place Info */}
-              <div className="p-4 rounded-2xl bg-gray-50/80 border border-gray-100 space-y-2">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] text-gray-400 font-medium">
-                      Nama Tempat Usulan
-                    </p>
-                    <h4 className="text-base font-semibold text-gray-900">
-                      {inspectingSub.name}
-                    </h4>
-                  </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-[10px] font-semibold ${
-                      inspectingSub.category === 'Wisata Alam & Terbuka'
-                        ? 'bg-[#EEF2FF] text-[#4941EC]'
-                        : inspectingSub.category === 'Modern & Lifestyle'
-                        ? 'bg-[#FEF6E7] text-[#D97706]'
-                        : inspectingSub.category === 'Publik & Edukasi'
-                        ? 'bg-[#ECFDF5] text-[#059669]'
-                        : 'bg-[#EFF6FF] text-[#2563EB]'
-                    }`}
-                  >
-                    {inspectingSub.category}
-                  </span>
-                </div>
-
-                <div className="pt-2 border-t border-gray-200/60 flex flex-wrap items-center justify-between text-xs text-gray-600">
-                  <span>
-                    Diajukan Oleh:{' '}
-                    <strong className="text-gray-900 font-semibold">
-                      {inspectingSub.submitter}
-                    </strong>
-                  </span>
-                  <span className="text-gray-400">{inspectingSub.date}</span>
-                </div>
-              </div>
-
-              {/* 2. Data Lokasi Spasial */}
-              <div className="space-y-3">
-                <h4 className="text-xs font-semibold text-gray-900 flex items-center gap-1.5">
-                  <MapPin className="w-4 h-4 text-[#4941EC]" />
-                  Data Lokasi Spasial
-                </h4>
-
-                <div className="p-3.5 rounded-xl border border-gray-100 bg-[#FBFBFE] space-y-3">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-gray-500 font-medium">Metode Penentuan:</span>
-                    <span className="font-semibold text-gray-800">
-                      {inspectingSub.method === 'maps_link' ? 'Tautan Google Maps' : 'Realtime GPS Coordinate'}
-                    </span>
-                  </div>
-
-                  {/* Jika ada tautan Google Maps / URL dari pengguna */}
-                  {(inspectingSub.gmapsUrl || inspectingSub.locationDetail?.startsWith('http')) && (
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-white border border-gray-200 text-xs font-mono text-gray-700">
-                      <span className="truncate max-w-[280px]">
-                        {inspectingSub.gmapsUrl || inspectingSub.locationDetail}
-                      </span>
-                      <a
-                        href={inspectingSub.gmapsUrl || inspectingSub.locationDetail}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EEF2FF] text-[#4941EC] hover:bg-[#E0E7FF] font-semibold text-xs transition-colors shrink-0"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Buka Google Maps</span>
-                      </a>
-                    </div>
-                  )}
-
-                  {/* Input & Verifikasi Koordinat PostGIS */}
-                  <div className="pt-2 border-t border-gray-100 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-gray-700 block">
-                        Input & Verifikasi Koordinat Destinasi (PostGIS SRID 4326):
-                      </span>
-                      <span className="text-[10px] text-gray-400">Dapat diedit manual</span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-gray-500 text-[10px] font-semibold block mb-1">
-                          Latitude (Lintang)
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          value={Number.isNaN(editLat) ? '' : editLat}
-                          onChange={(e) => setEditLat(parseFloat(e.target.value) || 0)}
-                          className="w-full px-3 py-2 rounded-lg bg-white border border-gray-200 text-xs font-mono font-semibold text-gray-800 focus:outline-hidden focus:border-[#4941EC] focus:ring-1 focus:ring-[#4941EC]"
-                          placeholder="-6.917500"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-gray-500 text-[10px] font-semibold block mb-1">
-                          Longitude (Bujur)
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          value={Number.isNaN(editLng) ? '' : editLng}
-                          onChange={(e) => setEditLng(parseFloat(e.target.value) || 0)}
-                          className="w-full px-3 py-2 rounded-lg bg-white border border-gray-200 text-xs font-mono font-semibold text-gray-800 focus:outline-hidden focus:border-[#4941EC] focus:ring-1 focus:ring-[#4941EC]"
-                          placeholder="107.619100"
-                        />
-                      </div>
-                    </div>
-
-                    <p className="text-[11px] text-gray-500 italic flex items-center justify-between">
-                      <span>Wilayah Terdeteksi: <strong className="text-gray-700">{inspectingSub.detectedDistrict}</strong></span>
-                      <span className="text-[10px] text-gray-400">Koordinat akan disimpan saat disetujui</span>
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3. Preview Peta Verifikasi (PostGIS Layer Check) */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-gray-900 flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-[#60CE9F]" />
-                    Preview Peta Verifikasi (PostGIS Layer Check / Batas Wilayah Jabar)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowMapPreview(!showMapPreview)}
-                    className="text-xs text-[#4941EC] font-semibold hover:underline cursor-pointer"
-                  >
-                    {showMapPreview ? 'Sembunyikan Peta' : 'Buka Peta Verifikasi'}
-                  </button>
-                </div>
-
-                {showMapPreview && (
-                  <div className="space-y-2 animate-in fade-in duration-200">
-                    <AdminPoiMapPicker
-                      lat={editLat}
-                      lng={editLng}
-                      onChange={(lat, lng) => {
-                        setEditLat(lat);
-                        setEditLng(lng);
-                      }}
-                    />
-                    <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-[11px] text-emerald-800 flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>
-                        Titik Koordinat Pengajuan Terverifikasi - Valid di dalam Batas Administratif Provinsi Jawa Barat (SRID 4326).
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* 4. Foto Lampiran Pengguna */}
-              <div className="space-y-2">
-                <span className="text-xs font-semibold text-gray-900 flex items-center gap-1.5">
-                  <ImageIcon className="w-4 h-4 text-gray-400" />
-                  Foto Lampiran Pengguna
-                </span>
-                <div className="p-3 rounded-2xl bg-[#FBFBFE] border border-gray-100 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] text-[#4941EC] flex items-center justify-center font-mono text-xs font-semibold">
-                      JPG
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold text-gray-800">
-                        {inspectingSub.photoFileName || 'Foto_Bukti_Lokasi.jpg'}
-                      </p>
-                      <p className="text-[10px] text-gray-400">
-                        Lampiran foto verifikasi fisik destinasi (1.42 MB)
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => showToast('Membuka pratinjau foto resolusi penuh...')}
-                    className="px-3 py-1.5 rounded-full border border-gray-200 text-gray-700 hover:bg-white text-xs font-semibold transition-all cursor-pointer shadow-2xs"
-                  >
-                    Buka Foto
-                  </button>
-                </div>
-              </div>
-
-              {/* 5. Catatan Admin (Alasan jika menolak) */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-gray-800 flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-gray-400" />
-                  Catatan Admin (Alasan jika menolak)
-                </label>
-                <textarea
-                  rows={2}
-                  value={adminNoteInput}
-                  onChange={(e) => setAdminNoteInput(e.target.value)}
-                  placeholder="Tuliskan alasan penolakan jika data/lokasi tidak valid atau catatan kurasi..."
-                  className="w-full px-4 py-2.5 rounded-xl bg-[#F6F7FB] border border-transparent focus:border-[#4941EC]/30 focus:bg-white text-xs sm:text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all resize-none"
-                />
-              </div>
-            </div>
-
-            {/* Modal Footer Actions */}
-            <div className="p-4 sm:p-5 border-t border-gray-100 bg-[#FBFBFE] flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-gray-400 font-medium">
-                {inspectingSub.status !== 'pending' && (
-                  <span>
-                    Status saat ini: <strong className="font-semibold text-gray-700 capitalize">{inspectingSub.status}</strong>
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2.5 ml-auto">
-                <button
-                  type="button"
-                  onClick={() => setInspectingSub(null)}
-                  className="px-4 py-2 rounded-full border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer"
-                >
-                  Batal
-                </button>
-
-                {inspectingSub.status === 'pending' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleReject(inspectingSub.id)}
-                      className="px-4 py-2 rounded-full bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 text-xs font-semibold transition-all cursor-pointer"
-                    >
-                      Reject Pengajuan
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleApprove(inspectingSub.id)}
-                      className="px-5 py-2 rounded-full bg-[#60CE9F] hover:bg-[#4EB789] active:scale-95 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
-                    >
-                      Approve & Masukkan ke DB Publik
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Unified Reusable Inspection Modal (Shared with Overview & Analitik) */}
+      <InspectionModal
+        isOpen={Boolean(inspectingSub)}
+        submission={inspectingSub}
+        isLoading={isActionLoading}
+        onClose={() => setInspectingSub(null)}
+        onApprove={handleApprove}
+        onReject={handleReject}
+      />
     </div>
   );
 }

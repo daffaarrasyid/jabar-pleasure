@@ -27,6 +27,8 @@ Route::post('/login', [AuthController::class, 'login']);
 Route::post('/auth/login', [AuthController::class, 'login']);
 
 Route::get('/categories', [AuthController::class, 'categories']);
+Route::get('/regencies', [DestinationController::class, 'regencies']);
+Route::post('/submissions/resolve-gmaps', [PoiSubmissionController::class, 'resolveGmapsUrl']);
 Route::get('/help-center', [ProfileController::class, 'helpCenter']);
 Route::post('/user/preferences', [AuthController::class, 'savePreferences']);
 
@@ -139,6 +141,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/admin/submissions/{id}/reject', [PoiSubmissionController::class, 'reject']);
         Route::get('/admin/destinations', [DestinationController::class, 'adminIndex']);
         Route::post('/admin/destinations', [DestinationController::class, 'store']);
+        Route::post('/admin/destinations/{id}', [DestinationController::class, 'adminUpdate']);
         Route::put('/admin/destinations/{id}', [DestinationController::class, 'adminUpdate']);
         Route::delete('/admin/destinations/{id}', [DestinationController::class, 'adminDestroy']);
         Route::get('/admin/users', [AdminUserController::class, 'index']);
@@ -158,6 +161,7 @@ Route::delete('/admin/feedbacks-public/{id}', [AdminDashboardController::class, 
 Route::post('/feedbacks-public', [FeedbackController::class, 'store']);
 Route::get('/admin/destinations-public', [DestinationController::class, 'adminIndex']);
 Route::post('/admin/destinations-public', [DestinationController::class, 'store']);
+Route::post('/admin/destinations-public/{id}', [DestinationController::class, 'adminUpdate']);
 Route::put('/admin/destinations-public/{id}', [DestinationController::class, 'adminUpdate']);
 Route::delete('/admin/destinations-public/{id}', [DestinationController::class, 'adminDestroy']);
 Route::get('/admin/users-public', [AdminUserController::class, 'index']);

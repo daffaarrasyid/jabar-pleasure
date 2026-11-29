@@ -27,6 +27,7 @@ async function proxy(
       method: request.method,
       headers,
       body,
+      cache: 'no-store',
     });
 
     const responseHeaders = new Headers(backendResponse.headers);

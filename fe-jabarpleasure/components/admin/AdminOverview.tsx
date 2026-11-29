@@ -18,7 +18,11 @@ import {
   Camera,
   Heart,
 } from 'lucide-react';
-import InspectionModal, { PendingSubmission } from './InspectionModal';
+import InspectionModal, {
+  PendingSubmission,
+  InspectionApprovePayload,
+  mapApiSubmissionToInspection,
+} from './InspectionModal';
 import {
   getAdminOverviewMetrics,
   getAdminSubmissions,
@@ -197,7 +201,11 @@ const LIVE_BEHAVIORAL_LOGS: LiveBehaviorLog[] = [
   },
 ];
 
-export default function AdminOverview() {
+export default function AdminOverview({
+  onSubmissionsChanged,
+}: {
+  onSubmissionsChanged?: () => void;
+} = {}) {
   const [metrics, setMetrics] = useState<AdminOverviewMetrics>(DEFAULT_METRICS);
   const [submissions, setSubmissions] = useState<PendingSubmission[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -227,41 +235,7 @@ export default function AdminOverview() {
       }
 
       if (Array.isArray(submissionsData)) {
-        const mapped: PendingSubmission[] = submissionsData.map((item: any) => {
-          const lat = item.latitude ?? (item.proposed_location?.coordinates ? item.proposed_location.coordinates[1] : null);
-          const lng = item.longitude ?? (item.proposed_location?.coordinates ? item.proposed_location.coordinates[0] : null);
-
-          let locationText = 'Koordinat Peta';
-          if (lat && lng) {
-            locationText = `Lat: ${Number(lat).toFixed(4)}, Long: ${Number(lng).toFixed(4)}`;
-          }
-
-          const rawDate = item.created_at ? new Date(item.created_at) : new Date();
-          const formattedDate = rawDate.toLocaleDateString('id-ID', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-          }) + ' WIB';
-
-          return {
-            id: item.id,
-            name: item.name,
-            submitter: item.user?.name ? `@${item.user.name}` : '@pengguna',
-            category: item.category?.name || 'Destinasi Wisata',
-            locationMethod: item.evidence_image?.startsWith('http') ? 'Link Google Maps' : 'GPS Realtime',
-            coordsOrUrl: item.evidence_image?.startsWith('http') ? item.evidence_image : locationText,
-            date: formattedDate,
-            status: item.status || 'pending',
-            description: item.description,
-            price_range: item.price_range,
-            opening_hours: item.opening_hours,
-            evidence_image: item.evidence_image,
-            admin_note: item.admin_note,
-          };
-        });
-        setSubmissions(mapped);
+        setSubmissions(submissionsData.map(mapApiSubmissionToInspection));
       }
     } catch (err) {
       console.error('Failed to load admin overview data:', err);
@@ -284,15 +258,15 @@ export default function AdminOverview() {
     setIsModalOpen(true);
   };
 
-  const handleApprove = async (id: number | string, adminNote?: string) => {
+  const handleApprove = async (id: number | string, payload: InspectionApprovePayload) => {
     setIsActionLoading(true);
     try {
-      await approveSubmission(id, adminNote);
+      await approveSubmission(id, payload);
       setSubmissions((prev) => prev.filter((item) => item.id !== id));
       setIsModalOpen(false);
       showToast('Pengajuan destinasi disetujui & dipublikasikan ke peta!');
-      // Reload metrics to update counter
-      getAdminOverviewMetrics().then((res) => res && setMetrics(res));
+      await loadData();
+      onSubmissionsChanged?.();
     } catch (err: any) {
       showToast(err.message || 'Gagal menyetujui pengajuan.', true);
     } finally {
@@ -307,8 +281,8 @@ export default function AdminOverview() {
       setSubmissions((prev) => prev.filter((item) => item.id !== id));
       setIsModalOpen(false);
       showToast('Pengajuan destinasi telah ditolak.');
-      // Reload metrics
-      getAdminOverviewMetrics().then((res) => res && setMetrics(res));
+      await loadData();
+      onSubmissionsChanged?.();
     } catch (err: any) {
       showToast(err.message || 'Gagal menolak pengajuan.', true);
     } finally {

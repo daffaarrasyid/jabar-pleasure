@@ -66,7 +66,8 @@ class Destination extends Model
     }
 
     /**
-     * Get computed cover image URL from Supabase or default.
+     * Get computed cover image URL from local storage, external URL, or Supabase,
+     * with a cache-buster query param based on updated_at so edits reflect immediately.
      */
     public function getCoverImageUrlAttribute(): ?string
     {
@@ -74,14 +75,25 @@ class Destination extends Model
             return null;
         }
 
-        if (str_starts_with($this->cover_image, 'http://') || str_starts_with($this->cover_image, 'https://')) {
-            return $this->cover_image;
+        $raw = trim($this->cover_image);
+
+        // Local public storage paths (e.g. /storage/destinations/... or /storage/submissions/...)
+        if (str_starts_with($raw, '/storage/') || str_starts_with($raw, 'storage/')) {
+            $url = '/' . ltrim($raw, '/');
+        } elseif (str_starts_with($raw, 'http://') || str_starts_with($raw, 'https://')) {
+            $url = $raw;
+        } else {
+            $supabaseUrl = rtrim(config('services.supabase.url', 'https://nruydgxivzixylaxoced.supabase.co'), '/');
+            $bucket = config('services.supabase.bucket', 'destinations');
+            $url = "{$supabaseUrl}/storage/v1/object/public/{$bucket}/" . ltrim($raw, '/');
         }
 
-        $supabaseUrl = rtrim(config('services.supabase.url', 'https://nruydgxivzixylaxoced.supabase.co'), '/');
-        $bucket = config('services.supabase.bucket', 'destinations');
+        if ($this->updated_at) {
+            $separator = str_contains($url, '?') ? '&' : '?';
+            return "{$url}{$separator}v={$this->updated_at->timestamp}";
+        }
 
-        return "{$supabaseUrl}/storage/v1/object/public/{$bucket}/" . ltrim($this->cover_image, '/');
+        return $url;
     }
 
     /**

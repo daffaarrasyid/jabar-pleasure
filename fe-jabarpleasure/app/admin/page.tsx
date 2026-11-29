@@ -88,8 +88,7 @@ export default function AdminDashboardPage() {
     enabled: true,
   });
 
-  // Fetch pending count for notification badge
-  useEffect(() => {
+  const refreshPendingCount = useCallback(() => {
     getAdminOverviewMetrics()
       .then((metrics) => {
         if (metrics?.kpi?.pending_submissions?.value !== undefined) {
@@ -98,6 +97,11 @@ export default function AdminDashboardPage() {
       })
       .catch(() => null);
   }, []);
+
+  // Fetch pending count for notification badge
+  useEffect(() => {
+    refreshPendingCount();
+  }, [refreshPendingCount]);
 
   // Window scroll listener ensures navbar sticky activation regardless of page height
   useEffect(() => {
@@ -133,9 +137,13 @@ export default function AdminDashboardPage() {
           />
 
           {/* Tab Content */}
-          {activeTab === 'overview' && <AdminOverview />}
+          {activeTab === 'overview' && (
+            <AdminOverview onSubmissionsChanged={refreshPendingCount} />
+          )}
           {activeTab === 'poi' && <AdminPoiManagement />}
-          {activeTab === 'pengajuan' && <AdminSubmissionManagement />}
+          {activeTab === 'pengajuan' && (
+            <AdminSubmissionManagement onSubmissionsChanged={refreshPendingCount} />
+          )}
           {activeTab === 'saran' && <AdminFeedbackManagement />}
           {activeTab === 'akun' && <AdminUserManagement />}
           {activeTab === 'moderasi' && <AdminMediaModeration />}

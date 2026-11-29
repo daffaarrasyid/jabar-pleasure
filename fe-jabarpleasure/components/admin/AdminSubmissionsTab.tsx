@@ -16,7 +16,11 @@ import {
   ExternalLink,
   AlertCircle,
 } from 'lucide-react';
-import InspectionModal, { PendingSubmission } from './InspectionModal';
+import InspectionModal, {
+  PendingSubmission,
+  InspectionApprovePayload,
+  mapApiSubmissionToInspection,
+} from './InspectionModal';
 import {
   getAdminSubmissionsPaginated,
   approveSubmission,
@@ -76,42 +80,7 @@ export default function AdminSubmissionsTab() {
       });
 
       if (Array.isArray(res.data)) {
-        const mapped: PendingSubmission[] = res.data.map((item: any) => {
-          const lat = item.latitude ?? (item.proposed_location?.coordinates ? item.proposed_location.coordinates[1] : null);
-          const lng = item.longitude ?? (item.proposed_location?.coordinates ? item.proposed_location.coordinates[0] : null);
-
-          let locationText = 'Koordinat Peta';
-          if (lat && lng) {
-            locationText = `Lat: ${Number(lat).toFixed(4)}, Long: ${Number(lng).toFixed(4)}`;
-          }
-
-          const rawDate = item.created_at ? new Date(item.created_at) : new Date();
-          const formattedDate = rawDate.toLocaleDateString('id-ID', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-          }) + ' WIB';
-
-          return {
-            id: item.id,
-            name: item.name,
-            submitter: item.user?.name ? `@${item.user.name}` : '@pengguna',
-            category: item.category?.name || 'Destinasi Wisata',
-            locationMethod: item.evidence_image?.startsWith('http') ? 'Link Google Maps' : 'GPS Realtime',
-            coordsOrUrl: item.evidence_image?.startsWith('http') ? item.evidence_image : locationText,
-            date: formattedDate,
-            status: item.status || 'pending',
-            description: item.description,
-            price_range: item.price_range,
-            opening_hours: item.opening_hours,
-            evidence_image: item.evidence_image,
-            admin_note: item.admin_note,
-          };
-        });
-
-        setSubmissions(mapped);
+        setSubmissions(res.data.map(mapApiSubmissionToInspection));
       }
 
       if (res.pagination) {
@@ -134,10 +103,10 @@ export default function AdminSubmissionsTab() {
     setIsModalOpen(true);
   };
 
-  const handleApprove = async (id: number | string, adminNote?: string) => {
+  const handleApprove = async (id: number | string, payload: InspectionApprovePayload) => {
     setIsActionLoading(true);
     try {
-      await approveSubmission(id, adminNote);
+      await approveSubmission(id, payload);
       setIsModalOpen(false);
       showToast('Pengajuan destinasi disetujui & dipublikasikan ke peta publik!');
       loadSubmissions();

@@ -1,13 +1,27 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Check, Loader2, MapPin, Tag, Building2, Coins, Clock, Image, AlignLeft } from 'lucide-react';
-import { ApiCategory, ApiDestination } from '@/lib/api';
+import {
+  X,
+  Check,
+  Loader2,
+  MapPin,
+  Tag,
+  Building2,
+  Coins,
+  Clock,
+  Image as ImageIcon,
+  AlignLeft,
+  UploadCloud,
+  AlertCircle,
+} from 'lucide-react';
+import { ApiCategory, ApiDestination, ApiRegency } from '@/lib/api';
 
 interface AdminPoiModalProps {
   isOpen: boolean;
   destination: ApiDestination | null; // null for Create, populated for Edit
   categories: ApiCategory[];
+  regencies?: ApiRegency[];
   onClose: () => void;
   onSave: (payload: any, isEdit: boolean) => Promise<void>;
   isLoading?: boolean;
@@ -17,6 +31,7 @@ export default function AdminPoiModal({
   isOpen,
   destination,
   categories,
+  regencies = [],
   onClose,
   onSave,
   isLoading = false,
@@ -24,8 +39,9 @@ export default function AdminPoiModal({
   const isEdit = !!destination;
 
   const [name, setName] = useState('');
-  const [categoryId, setCategoryId] = useState<number>(1);
-  const [regencyId, setRegencyId] = useState<number>(1);
+  const [categoryId, setCategoryId] = useState<number>(0);
+  const [regencyId, setRegencyId] = useState<number | ''>('');
+  const [autoDetectRegency, setAutoDetectRegency] = useState<boolean>(false);
   const [description, setDescription] = useState('');
   const [address, setAddress] = useState('');
   const [priceRange, setPriceRange] = useState('');
@@ -33,24 +49,30 @@ export default function AdminPoiModal({
   const [latitude, setLatitude] = useState<string>('-6.9175');
   const [longitude, setLongitude] = useState<string>('107.6191');
   const [coverImage, setCoverImage] = useState('');
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (destination) {
       setName(destination.name || '');
-      setCategoryId(destination.category?.id || 1);
-      setRegencyId(destination.regency?.id || 1);
+      setCategoryId(destination.category?.id ?? categories[0]?.id ?? 0);
+      setRegencyId(destination.regency?.id ?? '');
+      setAutoDetectRegency(false);
       setDescription(destination.description || '');
       setAddress(destination.address || '');
       setPriceRange(destination.price_range || '');
       setOpeningHours(destination.opening_hours || '');
       setLatitude(destination.latitude ? String(destination.latitude) : '-6.9175');
       setLongitude(destination.longitude ? String(destination.longitude) : '107.6191');
-      setCoverImage(destination.cover_image || destination.cover_image_url || '');
+      setCoverImage(destination.cover_image || '');
+      setImageFile(null);
+      setImagePreview(destination.cover_image_url || destination.cover_image || null);
     } else {
       setName('');
-      setCategoryId(categories[0]?.id || 1);
-      setRegencyId(1);
+      setCategoryId(categories[0]?.id ?? 0);
+      setRegencyId(regencies[0]?.id ?? '');
+      setAutoDetectRegency(true);
       setDescription('');
       setAddress('');
       setPriceRange('Gratis / Menyesuaikan');
@@ -58,11 +80,31 @@ export default function AdminPoiModal({
       setLatitude('-6.9175');
       setLongitude('107.6191');
       setCoverImage('');
+      setImageFile(null);
+      setImagePreview(null);
     }
     setErrorMessage(null);
-  }, [destination, categories, isOpen]);
+  }, [destination, categories, regencies, isOpen]);
 
   if (!isOpen) return null;
+
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setErrorMessage('File harus berupa gambar (JPG, PNG, WebP).');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setErrorMessage('Ukuran file foto melebihi batas maksimal 2MB.');
+      return;
+    }
+
+    setErrorMessage(null);
+    setImageFile(file);
+    setImagePreview(URL.createObjectURL(file));
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,6 +113,11 @@ export default function AdminPoiModal({
     const trimmedName = name.trim();
     if (!trimmedName) {
       setErrorMessage('Nama destinasi wajib diisi.');
+      return;
+    }
+
+    if (!categoryId) {
+      setErrorMessage('Kategori destinasi wajib dipilih.');
       return;
     }
 
@@ -90,14 +137,16 @@ export default function AdminPoiModal({
     const payload = {
       name: trimmedName,
       category_id: Number(categoryId),
-      regency_id: Number(regencyId) || 1,
+      regency_id: autoDetectRegency || !regencyId ? undefined : Number(regencyId),
+      auto_detect_regency: autoDetectRegency,
       description: description.trim() || undefined,
       address: address.trim() || undefined,
       price_range: priceRange.trim() || 'Gratis / Menyesuaikan',
       opening_hours: openingHours.trim() || 'Setiap Hari',
       latitude: latNum,
       longitude: lngNum,
-      cover_image: coverImage.trim() || undefined,
+      cover_image: imageFile ? undefined : coverImage.trim() || undefined,
+      image: imageFile,
     };
 
     try {
@@ -140,8 +189,9 @@ export default function AdminPoiModal({
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto flex-1 text-xs">
           {errorMessage && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-600 font-medium">
-              {errorMessage}
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-600 font-medium flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMessage}</span>
             </div>
           )}
 
@@ -184,14 +234,27 @@ export default function AdminPoiModal({
             <div className="space-y-1.5">
               <label className="font-semibold text-gray-700 flex items-center gap-1.5">
                 <MapPin className="w-3.5 h-3.5 text-[#60CE9F]" />
-                ID Wilayah Regency
+                Kabupaten / Kota
               </label>
-              <input
-                type="number"
-                value={regencyId}
-                onChange={(e) => setRegencyId(Number(e.target.value))}
+              <select
+                value={autoDetectRegency ? 'auto' : String(regencyId)}
+                onChange={(e) => {
+                  if (e.target.value === 'auto') {
+                    setAutoDetectRegency(true);
+                  } else {
+                    setAutoDetectRegency(false);
+                    setRegencyId(Number(e.target.value));
+                  }
+                }}
                 className="w-full bg-[#F6F8FB] border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 outline-none focus:border-[#4941EC] focus:bg-white transition-all"
-              />
+              >
+                <option value="auto">Deteksi Otomatis (PostGIS ST_Contains)</option>
+                {regencies.map((reg) => (
+                  <option key={reg.id} value={reg.id}>
+                    {reg.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -299,19 +362,54 @@ export default function AdminPoiModal({
             </div>
           </div>
 
-          {/* Cover Image URL */}
-          <div className="space-y-1.5">
+          {/* Cover Image Upload & URL */}
+          <div className="space-y-2">
             <label className="font-semibold text-gray-700 flex items-center gap-1.5">
-              <Image className="w-3.5 h-3.5 text-gray-500" />
-              URL Gambar Sampul (Opsional)
+              <ImageIcon className="w-3.5 h-3.5 text-gray-500" />
+              Foto Sampul Destinasi (Maks. 2MB)
             </label>
-            <input
-              type="text"
-              value={coverImage}
-              onChange={(e) => setCoverImage(e.target.value)}
-              placeholder="https://... atau path gambar"
-              className="w-full bg-[#F6F8FB] border border-gray-200 rounded-xl px-3.5 py-2 text-xs text-gray-900 placeholder:text-gray-400 outline-none focus:border-[#4941EC] focus:bg-white transition-all"
-            />
+
+            <div className="relative border-2 border-dashed border-gray-200 hover:border-[#4941EC]/50 rounded-xl p-3.5 text-center bg-[#FBFBFE] transition-colors cursor-pointer">
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handleImageChange}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              />
+              <div className="flex flex-col items-center justify-center gap-1 text-gray-500">
+                <UploadCloud className="w-5 h-5 text-gray-400" />
+                <span className="text-xs font-semibold text-gray-700">
+                  Pilih file gambar dari perangkat (JPG, PNG, WebP)
+                </span>
+              </div>
+            </div>
+
+            {imagePreview && (
+              <div className="flex items-center gap-3 p-2 bg-gray-50 rounded-xl border border-gray-200">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={imagePreview}
+                  alt="Preview cover"
+                  className="w-12 h-12 rounded-lg object-cover border border-gray-200 shrink-0"
+                />
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-semibold text-gray-800 truncate">
+                    {imageFile ? imageFile.name : 'Foto sampul saat ini'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageFile(null);
+                    setImagePreview(null);
+                    setCoverImage('');
+                  }}
+                  className="p-1 text-gray-400 hover:text-red-500 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Footer Actions */}
@@ -338,4 +436,3 @@ export default function AdminPoiModal({
     </div>
   );
 }
-

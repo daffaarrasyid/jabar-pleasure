@@ -20,18 +20,15 @@ import {
   Check,
 } from 'lucide-react';
 import {
+  ApiCategory,
+  ApiRegency,
+  getCategories,
+  getRegencies,
   getAdminDestinations,
   createAdminDestination,
   updateAdminDestination,
   deleteAdminDestination,
 } from '@/lib/api';
-
-const CATEGORY_ID_MAP: Record<string, number> = {
-  'Wisata Alam & Terbuka': 1,
-  'Modern & Lifestyle': 2,
-  'Publik & Edukasi': 3,
-  'Rekreasi Keluarga': 4,
-};
 
 // Dynamic import for interactive Leaflet Map Picker to prevent SSR mismatches and minimize initial load latency
 const AdminPoiMapPicker = dynamic(
@@ -52,11 +49,16 @@ const AdminPoiMapPicker = dynamic(
 export interface AdminPoiItem {
   id: number;
   name: string;
+  categoryId: number;
   category: string;
+  regencyId: number;
   regency: string;
   latitude: number;
   longitude: number;
   address: string;
+  description?: string;
+  priceRange?: string;
+  openingHours?: string;
   status: 'published' | 'pending' | 'draft';
   coverImageUrl?: string;
 }
@@ -129,290 +131,6 @@ const REGION_COORDS: Record<string, [number, number]> = {
   'Kota Sukabumi': [-6.9277, 106.93],
 };
 
-// Rich seed dataset of 28 destinations across West Java to demonstrate multi-page pagination stability
-const INITIAL_POI_DATA: AdminPoiItem[] = [
-  {
-    id: 1,
-    name: 'Taman Hutan Raya Djuanda',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Bandung Barat',
-    latitude: -6.8564,
-    longitude: 107.6327,
-    address: 'Jl. Ir. H. Juanda No.99, Ciburial, Kec. Cimenyan, Kabupaten Bandung Barat',
-    status: 'published',
-  },
-  {
-    id: 2,
-    name: 'Museum Geologi Bandung',
-    category: 'Publik & Edukasi',
-    regency: 'Kota Bandung',
-    latitude: -6.9006,
-    longitude: 107.6215,
-    address: 'Jl. Diponegoro No.57, Cihaur Geulis, Kec. Cibeunying Kaler, Kota Bandung',
-    status: 'published',
-  },
-  {
-    id: 3,
-    name: 'Kiara Artha Park',
-    category: 'Modern & Lifestyle',
-    regency: 'Kota Bandung',
-    latitude: -6.9152,
-    longitude: 107.6433,
-    address: 'Jl. Banten, Kebonwaru, Kec. Batununggal, Kota Bandung',
-    status: 'published',
-  },
-  {
-    id: 4,
-    name: 'Curug Tilu Leuwi Opat',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Bandung Barat',
-    latitude: -6.8245,
-    longitude: 107.5789,
-    address: 'Jl. Ciwangun Indah Camp, Cihanjuang Rahayu, Kec. Parongpong, Kabupaten Bandung Barat',
-    status: 'pending',
-  },
-  {
-    id: 5,
-    name: 'Kawah Putih Ciwidey',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Bandung',
-    latitude: -7.1662,
-    longitude: 107.4021,
-    address: 'Jl. Raya Soreang Ciwidey Km 25, Sugihmukti, Pasirjambu, Kab. Bandung',
-    status: 'published',
-  },
-  {
-    id: 6,
-    name: 'Floating Market Lembang',
-    category: 'Rekreasi Keluarga',
-    regency: 'Kab. Bandung Barat',
-    latitude: -6.8177,
-    longitude: 107.6186,
-    address: 'Jl. Grand Hotel No.33E, Lembang, Kab. Bandung Barat',
-    status: 'published',
-  },
-  {
-    id: 7,
-    name: 'Saung Angklung Udjo',
-    category: 'Publik & Edukasi',
-    regency: 'Kota Bandung',
-    latitude: -6.8978,
-    longitude: 107.6552,
-    address: 'Jl. Padasuka No.118, Pasirlayung, Cibeunying Kidul, Kota Bandung',
-    status: 'published',
-  },
-  {
-    id: 8,
-    name: 'Kebun Raya Bogor',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kota Bogor',
-    latitude: -6.5976,
-    longitude: 106.7995,
-    address: 'Jl. Ir. H. Juanda No.13, Paledang, Kecamatan Bogor Tengah, Kota Bogor',
-    status: 'published',
-  },
-  {
-    id: 9,
-    name: 'Pantai Pangandaran',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Pangandaran',
-    latitude: -7.7011,
-    longitude: 108.6548,
-    address: 'Desa Pananjung, Kec. Pangandaran, Kab. Pangandaran',
-    status: 'published',
-  },
-  {
-    id: 10,
-    name: 'Farmhouse Susu Lembang',
-    category: 'Rekreasi Keluarga',
-    regency: 'Kab. Bandung Barat',
-    latitude: -6.8329,
-    longitude: 107.6056,
-    address: 'Jl. Raya Lembang No.108, Gudangkahuripan, Lembang, Kab. Bandung Barat',
-    status: 'published',
-  },
-  {
-    id: 11,
-    name: 'Curug Cikaso',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Sukabumi',
-    latitude: -7.3601,
-    longitude: 106.6157,
-    address: 'Kampung Ciniti, Desa Cibitung, Kec. Surade, Kab. Sukabumi',
-    status: 'draft',
-  },
-  {
-    id: 12,
-    name: 'Alun-Alun Kota Bandung',
-    category: 'Modern & Lifestyle',
-    regency: 'Kota Bandung',
-    latitude: -6.9218,
-    longitude: 107.6074,
-    address: 'Jl. Asia Afrika, Balonggede, Kec. Regol, Kota Bandung',
-    status: 'published',
-  },
-  {
-    id: 13,
-    name: 'Orchid Forest Cikole',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Bandung Barat',
-    latitude: -6.7806,
-    longitude: 107.6372,
-    address: 'Genteng, Cikole, Kec. Lembang, Kab. Bandung Barat',
-    status: 'published',
-  },
-  {
-    id: 14,
-    name: 'Taman Safari Indonesia Bogor',
-    category: 'Rekreasi Keluarga',
-    regency: 'Kab. Bogor',
-    latitude: -6.7115,
-    longitude: 106.9497,
-    address: 'Jl. Kapten Harun Kabir No.724, Cibeureum, Cisarua, Kab. Bogor',
-    status: 'published',
-  },
-  {
-    id: 15,
-    name: 'Gedung Sate',
-    category: 'Publik & Edukasi',
-    regency: 'Kota Bandung',
-    latitude: -6.9025,
-    longitude: 107.6186,
-    address: 'Jl. Diponegoro No.22, Citarum, Kec. Bandung Wetan, Kota Bandung',
-    status: 'published',
-  },
-  {
-    id: 16,
-    name: 'Situ Bagendit',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Garut',
-    latitude: -7.1582,
-    longitude: 107.9547,
-    address: 'Desa Bagendit, Kec. Banyuresmi, Kab. Garut',
-    status: 'published',
-  },
-  {
-    id: 17,
-    name: 'Puncak Darajat Pass',
-    category: 'Rekreasi Keluarga',
-    regency: 'Kab. Garut',
-    latitude: -7.2274,
-    longitude: 107.7561,
-    address: 'Jl. Darajat Km 14, Karyamekar, Kec. Pasirwangi, Kab. Garut',
-    status: 'published',
-  },
-  {
-    id: 18,
-    name: 'Keraton Kasepuhan Cirebon',
-    category: 'Publik & Edukasi',
-    regency: 'Kota Cirebon',
-    latitude: -6.7265,
-    longitude: 108.5714,
-    address: 'Jl. Kasepuhan No.43, Lemahwungkuk, Kota Cirebon',
-    status: 'published',
-  },
-  {
-    id: 19,
-    name: 'Gua Sunyaragi',
-    category: 'Publik & Edukasi',
-    regency: 'Kota Cirebon',
-    latitude: -6.7381,
-    longitude: 108.5412,
-    address: 'Sunyaragi, Kesambi, Kota Cirebon',
-    status: 'published',
-  },
-  {
-    id: 20,
-    name: 'Situ Wanayasa',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Purwakarta',
-    latitude: -6.6432,
-    longitude: 107.5621,
-    address: 'Jl. Raya Wanayasa, Kec. Wanayasa, Kab. Purwakarta',
-    status: 'published',
-  },
-  {
-    id: 21,
-    name: 'Pemandian Air Panas Ciater',
-    category: 'Rekreasi Keluarga',
-    regency: 'Kab. Subang',
-    latitude: -6.7412,
-    longitude: 107.6534,
-    address: 'Jl. Raya Ciater, Nagrak, Kec. Ciater, Kab. Subang',
-    status: 'published',
-  },
-  {
-    id: 22,
-    name: 'Curug Cimahi / Pelangi',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kota Cimahi',
-    latitude: -6.7994,
-    longitude: 107.5776,
-    address: 'Jl. Kolonel Masturi No.325, Kertawangi, Kota Cimahi',
-    status: 'published',
-  },
-  {
-    id: 23,
-    name: 'Telaga Remis',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Kuningan',
-    latitude: -6.8123,
-    longitude: 108.4121,
-    address: 'Desa Kaduela, Kec. Pasawahan, Kab. Kuningan',
-    status: 'published',
-  },
-  {
-    id: 24,
-    name: 'Curug Ibun Pelangi',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Majalengka',
-    latitude: -6.8834,
-    longitude: 108.2812,
-    address: 'Sukadana, Kec. Argapura, Kab. Majalengka',
-    status: 'published',
-  },
-  {
-    id: 25,
-    name: 'Kampung Naga',
-    category: 'Publik & Edukasi',
-    regency: 'Kab. Tasikmalaya',
-    latitude: -7.3621,
-    longitude: 108.0125,
-    address: 'Desa Neglasari, Kec. Salawu, Kab. Tasikmalaya',
-    status: 'published',
-  },
-  {
-    id: 26,
-    name: 'Pantai Batu Karas',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Pangandaran',
-    latitude: -7.7471,
-    longitude: 108.4982,
-    address: 'Desa Batukaras, Kec. Cijulang, Kab. Pangandaran',
-    status: 'published',
-  },
-  {
-    id: 27,
-    name: 'Taman Wisata Alam Gunung Pancar',
-    category: 'Wisata Alam & Terbuka',
-    regency: 'Kab. Bogor',
-    latitude: -6.5921,
-    longitude: 106.9034,
-    address: 'Kampung Karang Tengah, Kec. Babakan Madang, Kab. Bogor',
-    status: 'published',
-  },
-  {
-    id: 28,
-    name: 'Hutan Kota Patriot Bina Bangsa',
-    category: 'Modern & Lifestyle',
-    regency: 'Kota Bekasi',
-    latitude: -6.2361,
-    longitude: 106.9942,
-    address: 'Jl. Jend. Ahmad Yani No.2, Kayuringin Jaya, Kota Bekasi',
-    status: 'published',
-  },
-];
-
 // Helper to compute sliding window pagination numbers
 function getPageNumbers(currentPage: number, totalPages: number): (number | string)[] {
   if (totalPages <= 5) {
@@ -432,6 +150,8 @@ function getPageNumbers(currentPage: number, totalPages: number): (number | stri
 
 export default function AdminPoiManagement() {
   const [poiList, setPoiList] = useState<AdminPoiItem[]>([]);
+  const [categories, setCategories] = useState<ApiCategory[]>([]);
+  const [regencies, setRegencies] = useState<ApiRegency[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -440,42 +160,83 @@ export default function AdminPoiManagement() {
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [itemsPerPage, setItemsPerPage] = useState<number>(10);
 
+  // Toast State
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [lastDeletedPoi, setLastDeletedPoi] = useState<AdminPoiItem | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage(null);
+    }, 4000);
+  };
+
+  // Load categories & regencies dynamically from backend
+  useEffect(() => {
+    getCategories()
+      .then((cats) => {
+        if (Array.isArray(cats) && cats.length > 0) {
+          setCategories(cats.filter((c) => c.name !== 'Semua'));
+        }
+      })
+      .catch((err) => console.warn('Failed to fetch categories:', err));
+
+    getRegencies()
+      .then((regs) => {
+        if (Array.isArray(regs) && regs.length > 0) {
+          setRegencies(regs);
+        }
+      })
+      .catch((err) => console.warn('Failed to fetch regencies:', err));
+  }, []);
+
   // Load destinations from backend API
   const loadDestinations = React.useCallback(async () => {
     setIsLoading(true);
     try {
-      const catId = selectedCategory !== 'all' ? CATEGORY_ID_MAP[selectedCategory] : undefined;
+      const matchedCat =
+        selectedCategory !== 'all'
+          ? categories.find((c) => c.name === selectedCategory || String(c.id) === selectedCategory)
+          : undefined;
+
+      const matchedReg =
+        selectedRegency !== 'all'
+          ? regencies.find((r) => r.name === selectedRegency || String(r.id) === selectedRegency)
+          : undefined;
+
       const res = await getAdminDestinations({
         search: searchQuery.trim() || undefined,
-        category_id: catId,
+        category_id: matchedCat?.id,
+        regency_id: matchedReg?.id,
         per_page: 50,
       });
-      if (res && Array.isArray(res.data) && res.data.length > 0) {
+
+      if (res && Array.isArray(res.data)) {
         const mapped: AdminPoiItem[] = res.data.map((d: any) => ({
           id: d.id,
           name: d.name,
+          categoryId: Number(d.category?.id ?? d.category_id ?? 0),
           category: d.category?.name || 'Wisata Alam & Terbuka',
+          regencyId: Number(d.regency?.id ?? d.regency_id ?? 0),
           regency: d.regency?.name || 'Jawa Barat',
           latitude: Number(d.latitude ?? (d.location?.coordinates ? d.location.coordinates[1] : -6.9175)),
           longitude: Number(d.longitude ?? (d.location?.coordinates ? d.location.coordinates[0] : 107.6191)),
           address: d.address || '',
+          description: d.description || '',
+          priceRange: d.price_range || '',
+          openingHours: d.opening_hours || '',
           status: 'published',
-          coverImageUrl: d.cover_image || d.image_url,
+          coverImageUrl: d.cover_image_url || d.cover_image || d.image_url || undefined,
         }));
         setPoiList(mapped);
-      } else if (res && Array.isArray(res.data) && res.data.length === 0) {
-        setPoiList([]);
-      } else {
-        // Fallback to initial seed if backend is unreachable
-        setPoiList(INITIAL_POI_DATA);
       }
     } catch (err) {
       console.error('Failed to load destinations:', err);
-      setPoiList(INITIAL_POI_DATA);
+      showToast('Gagal memuat daftar destinasi dari server.');
     } finally {
       setIsLoading(false);
     }
-  }, [searchQuery, selectedCategory]);
+  }, [searchQuery, selectedCategory, selectedRegency, categories, regencies]);
 
   useEffect(() => {
     loadDestinations();
@@ -493,11 +254,14 @@ export default function AdminPoiManagement() {
 
   // Form Inputs
   const [formName, setFormName] = useState('');
-  const [formCategory, setFormCategory] = useState(POI_CATEGORIES[0]);
-  const [formRegency, setFormRegency] = useState(WEST_JAVA_REGIONS[0]);
+  const [formCategoryId, setFormCategoryId] = useState<number>(0);
+  const [formRegencyId, setFormRegencyId] = useState<number | 'auto'>('auto');
   const [formLat, setFormLat] = useState<number>(-6.9175);
   const [formLng, setFormLng] = useState<number>(107.6191);
   const [formAddress, setFormAddress] = useState('');
+  const [formDescription, setFormDescription] = useState('');
+  const [formPriceRange, setFormPriceRange] = useState('');
+  const [formOpeningHours, setFormOpeningHours] = useState('');
   const [formStatus, setFormStatus] = useState<'published' | 'draft'>('published');
   const [formImageFile, setFormImageFile] = useState<File | null>(null);
   const [formImagePreview, setFormImagePreview] = useState<string | null>(null);
@@ -505,10 +269,6 @@ export default function AdminPoiManagement() {
 
   // Delete Dialog State
   const [deletingPoi, setDeletingPoi] = useState<AdminPoiItem | null>(null);
-
-  // Toast State
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [lastDeletedPoi, setLastDeletedPoi] = useState<AdminPoiItem | null>(null);
 
   // Close dropdowns on outside pointer down
   useEffect(() => {
@@ -523,13 +283,6 @@ export default function AdminPoiManagement() {
     document.addEventListener('pointerdown', handlePointerDown);
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, []);
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage(null);
-    }, 4000);
-  };
 
   // Filtered and searched POI data
   const filteredPois = useMemo(() => {
@@ -568,12 +321,14 @@ export default function AdminPoiManagement() {
   const handleOpenAddModal = () => {
     setEditingPoi(null);
     setFormName('');
-    setFormCategory(POI_CATEGORIES[0]);
-    setFormRegency(WEST_JAVA_REGIONS[0]);
-    const defaultCoords = REGION_COORDS[WEST_JAVA_REGIONS[0]] || [-6.9175, 107.6191];
-    setFormLat(defaultCoords[0]);
-    setFormLng(defaultCoords[1]);
+    setFormCategoryId(categories[0]?.id ?? 0);
+    setFormRegencyId('auto');
+    setFormLat(-6.9175);
+    setFormLng(107.6191);
     setFormAddress('');
+    setFormDescription('');
+    setFormPriceRange('Gratis / Menyesuaikan');
+    setFormOpeningHours('08:00 - 17:00 WIB');
     setFormStatus('published');
     setFormImageFile(null);
     setFormImagePreview(null);
@@ -586,11 +341,22 @@ export default function AdminPoiManagement() {
   const handleOpenEditModal = (poi: AdminPoiItem) => {
     setEditingPoi(poi);
     setFormName(poi.name);
-    setFormCategory(poi.category);
-    setFormRegency(poi.regency);
+    const matchedCat =
+      categories.find((c) => c.id === poi.categoryId) ||
+      categories.find((c) => c.name.toLowerCase() === poi.category.toLowerCase());
+    setFormCategoryId(matchedCat?.id ?? poi.categoryId ?? categories[0]?.id ?? 0);
+
+    const matchedReg =
+      regencies.find((r) => r.id === poi.regencyId) ||
+      regencies.find((r) => r.name.toLowerCase() === poi.regency.toLowerCase());
+    setFormRegencyId(matchedReg?.id ?? (poi.regencyId > 0 ? poi.regencyId : 'auto'));
+
     setFormLat(poi.latitude);
     setFormLng(poi.longitude);
     setFormAddress(poi.address);
+    setFormDescription(poi.description || '');
+    setFormPriceRange(poi.priceRange || '');
+    setFormOpeningHours(poi.openingHours || '');
     setFormStatus(poi.status === 'published' ? 'published' : 'draft');
     setFormImageFile(null);
     setFormImagePreview(poi.coverImageUrl || null);
@@ -599,12 +365,22 @@ export default function AdminPoiManagement() {
     setIsFormModalOpen(true);
   };
 
-  // Regency Change in Form -> auto update coordinate recommendation
-  const handleRegencyChange = (reg: string) => {
-    setFormRegency(reg);
-    if (!editingPoi && REGION_COORDS[reg]) {
-      setFormLat(REGION_COORDS[reg][0]);
-      setFormLng(REGION_COORDS[reg][1]);
+  // Regency Change in Form -> auto update coordinate recommendation when adding
+  const handleRegencyChange = (value: string) => {
+    if (value === 'auto') {
+      setFormRegencyId('auto');
+      return;
+    }
+    const idNum = Number(value);
+    setFormRegencyId(idNum);
+    const regObj = regencies.find((r) => r.id === idNum);
+    if (!editingPoi && regObj) {
+      const normalized = regObj.name.replace(/^Kabupaten\s+/i, 'Kab. ');
+      const coords = REGION_COORDS[regObj.name] || REGION_COORDS[normalized];
+      if (coords) {
+        setFormLat(coords[0]);
+        setFormLng(coords[1]);
+      }
     }
   };
 
@@ -612,6 +388,11 @@ export default function AdminPoiManagement() {
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setFormFileError('Format file tidak valid. Pilih file gambar (JPG, PNG, WebP).');
+      return;
+    }
 
     if (file.size > 2 * 1024 * 1024) {
       setFormFileError('Ukuran file foto melebihi batas maksimal 2MB.');
@@ -633,61 +414,96 @@ export default function AdminPoiManagement() {
       return;
     }
 
+    if (!formCategoryId) {
+      showToast('Kategori destinasi wajib dipilih.');
+      return;
+    }
+
     setIsSaving(true);
     try {
-      const catId = CATEGORY_ID_MAP[formCategory] || 1;
+      const isAutoRegency = formRegencyId === 'auto';
+      const payload = {
+        name: formName.trim(),
+        category_id: Number(formCategoryId),
+        regency_id: isAutoRegency ? undefined : Number(formRegencyId),
+        auto_detect_regency: isAutoRegency,
+        address: formAddress.trim() || undefined,
+        description: formDescription.trim() || undefined,
+        price_range: formPriceRange.trim() || undefined,
+        opening_hours: formOpeningHours.trim() || undefined,
+        latitude: formLat,
+        longitude: formLng,
+        image: formImageFile,
+      };
+
       if (editingPoi) {
-        // Update in backend
-        await updateAdminDestination(editingPoi.id, {
-          name: formName.trim(),
-          category_id: catId,
-          address: formAddress.trim(),
-          latitude: formLat,
-          longitude: formLng,
-        });
+        const updated = await updateAdminDestination(editingPoi.id, payload);
         setPoiList((prev) =>
           prev.map((item) =>
             item.id === editingPoi.id
               ? {
                   ...item,
-                  name: formName.trim(),
-                  category: formCategory,
-                  regency: formRegency,
-                  latitude: formLat,
-                  longitude: formLng,
-                  address: formAddress.trim(),
+                  name: updated?.name || formName.trim(),
+                  categoryId: Number(updated?.category?.id ?? formCategoryId),
+                  category:
+                    updated?.category?.name ||
+                    categories.find((c) => c.id === formCategoryId)?.name ||
+                    item.category,
+                  regencyId: Number(updated?.regency?.id ?? (isAutoRegency ? item.regencyId : formRegencyId)),
+                  regency:
+                    updated?.regency?.name ||
+                    regencies.find((r) => r.id === formRegencyId)?.name ||
+                    item.regency,
+                  latitude: Number(updated?.latitude ?? formLat),
+                  longitude: Number(updated?.longitude ?? formLng),
+                  address: updated?.address ?? formAddress.trim(),
+                  description: updated?.description ?? formDescription.trim(),
+                  priceRange: updated?.price_range ?? formPriceRange.trim(),
+                  openingHours: updated?.opening_hours ?? formOpeningHours.trim(),
                   status: formStatus,
-                  coverImageUrl: formImagePreview || item.coverImageUrl,
+                  coverImageUrl:
+                    updated?.cover_image_url ||
+                    updated?.cover_image ||
+                    formImagePreview ||
+                    item.coverImageUrl,
                 }
               : item
           )
         );
         showToast(`POI "${formName.trim()}" berhasil diperbarui di database.`);
       } else {
-        // Create in backend
-        const created = await createAdminDestination({
-          name: formName.trim(),
-          category_id: catId,
-          address: formAddress.trim(),
-          latitude: formLat,
-          longitude: formLng,
-        });
+        const created = await createAdminDestination(payload);
         const newPoi: AdminPoiItem = {
           id: created?.id || Date.now(),
-          name: formName.trim(),
-          category: formCategory,
-          regency: formRegency,
-          latitude: formLat,
-          longitude: formLng,
-          address: formAddress.trim(),
+          name: created?.name || formName.trim(),
+          categoryId: Number(created?.category?.id ?? formCategoryId),
+          category:
+            created?.category?.name ||
+            categories.find((c) => c.id === formCategoryId)?.name ||
+            POI_CATEGORIES[0],
+          regencyId: Number(created?.regency?.id ?? (isAutoRegency ? 0 : formRegencyId)),
+          regency:
+            created?.regency?.name ||
+            regencies.find((r) => r.id === formRegencyId)?.name ||
+            'Jawa Barat',
+          latitude: Number(created?.latitude ?? formLat),
+          longitude: Number(created?.longitude ?? formLng),
+          address: created?.address ?? formAddress.trim(),
+          description: created?.description ?? formDescription.trim(),
+          priceRange: created?.price_range ?? formPriceRange.trim(),
+          openingHours: created?.opening_hours ?? formOpeningHours.trim(),
           status: formStatus,
-          coverImageUrl: formImagePreview || undefined,
+          coverImageUrl:
+            created?.cover_image_url ||
+            created?.cover_image ||
+            formImagePreview ||
+            undefined,
         };
         setPoiList((prev) => [newPoi, ...prev]);
         showToast(`POI "${formName.trim()}" berhasil ditambahkan ke database.`);
       }
       setIsFormModalOpen(false);
-      loadDestinations();
+      await loadDestinations();
     } catch (err: any) {
       showToast(err.message || 'Gagal menyimpan POI ke database.');
     } finally {
@@ -843,7 +659,7 @@ export default function AdminPoiManagement() {
                       <span>Semua Kategori</span>
                       {selectedCategory === 'all' && <Check className="w-3.5 h-3.5" />}
                     </button>
-                    {POI_CATEGORIES.map((cat) => (
+                    {(categories.length > 0 ? categories.map((c) => c.name) : POI_CATEGORIES).map((cat) => (
                       <button
                         type="button"
                         key={cat}
@@ -909,7 +725,7 @@ export default function AdminPoiManagement() {
                       <span>Semua Kab/Kota</span>
                       {selectedRegency === 'all' && <Check className="w-3.5 h-3.5" />}
                     </button>
-                    {WEST_JAVA_REGIONS.map((reg) => (
+                    {(regencies.length > 0 ? regencies.map((r) => r.name) : WEST_JAVA_REGIONS).map((reg) => (
                       <button
                         type="button"
                         key={reg}
@@ -974,12 +790,21 @@ export default function AdminPoiManagement() {
                   key={poi.id}
                   className="hover:bg-gray-50/70 transition-colors group"
                 >
-                  {/* Destination Name + Icon */}
+                  {/* Destination Name + Thumbnail */}
                   <td className="py-3.5 px-5 sm:px-6 font-semibold text-gray-900">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-7 h-7 rounded-xl bg-[#EEF0FF] text-[#4941EC] flex items-center justify-center shrink-0">
-                        <MapPin className="w-3.5 h-3.5" />
-                      </div>
+                      {poi.coverImageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={poi.coverImageUrl}
+                          alt={poi.name}
+                          className="w-8 h-8 rounded-xl object-cover shrink-0 border border-gray-100"
+                        />
+                      ) : (
+                        <div className="w-8 h-8 rounded-xl bg-[#EEF0FF] text-[#4941EC] flex items-center justify-center shrink-0">
+                          <MapPin className="w-3.5 h-3.5" />
+                        </div>
+                      )}
                       <span className="truncate max-w-[180px] sm:max-w-[240px]">
                         {poi.name}
                       </span>
@@ -1287,45 +1112,49 @@ export default function AdminPoiManagement() {
                 />
               </div>
 
-              {/* 2. Kategori Destinasi (Pills selection) */}
+              {/* 2. Kategori Destinasi (Dynamic DB Category ID binding) */}
               <div>
                 <label className="block text-xs sm:text-sm font-semibold text-gray-800 mb-2">
-                  Kategori Destinasi
+                  Kategori Destinasi <span className="text-red-500">*</span>
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {POI_CATEGORIES.map((cat) => {
-                    const isSelected = formCategory === cat;
+                  {(categories.length > 0
+                    ? categories
+                    : POI_CATEGORIES.map((name, idx) => ({ id: idx + 1, name }))
+                  ).map((cat) => {
+                    const isSelected = formCategoryId === cat.id;
                     return (
                       <button
                         type="button"
-                        key={cat}
-                        onClick={() => setFormCategory(cat)}
+                        key={cat.id}
+                        onClick={() => setFormCategoryId(cat.id)}
                         className={`p-2.5 rounded-xl border text-xs font-semibold text-center transition-all cursor-pointer ${
                           isSelected
                             ? 'bg-[#EEF2FF] text-[#4941EC] border-[#4941EC] shadow-2xs'
                             : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
                         }`}
                       >
-                        {cat}
+                        {cat.name}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* 3. Kabupaten / Kota */}
+              {/* 3. Kabupaten / Kota (Dynamic regencies_cities binding + Auto PostGIS ST_Contains) */}
               <div>
                 <label className="block text-xs sm:text-sm font-semibold text-gray-800 mb-1.5">
                   Kabupaten / Kota
                 </label>
                 <select
-                  value={formRegency}
+                  value={formRegencyId === 'auto' ? 'auto' : String(formRegencyId)}
                   onChange={(e) => handleRegencyChange(e.target.value)}
                   className="w-full px-4 py-2.5 rounded-xl bg-[#F6F7FB] border border-transparent focus:border-[#4941EC]/30 focus:bg-white text-xs sm:text-sm text-gray-900 outline-none transition-all cursor-pointer"
                 >
-                  {WEST_JAVA_REGIONS.map((reg) => (
-                    <option key={reg} value={reg}>
-                      {reg}
+                  <option value="auto">Deteksi Otomatis dari Koordinat (PostGIS ST_Contains)</option>
+                  {regencies.map((reg) => (
+                    <option key={reg.id} value={reg.id}>
+                      {reg.name}
                     </option>
                   ))}
                 </select>
@@ -1394,7 +1223,7 @@ export default function AdminPoiManagement() {
                 )}
               </div>
 
-              {/* 5. Alamat Lengkap */}
+              {/* 5. Alamat Lengkap & Deskripsi */}
               <div>
                 <label className="block text-xs sm:text-sm font-semibold text-gray-800 mb-1.5">
                   Alamat Lengkap
@@ -1404,6 +1233,46 @@ export default function AdminPoiManagement() {
                   value={formAddress}
                   onChange={(e) => setFormAddress(e.target.value)}
                   placeholder="Jl. Ir. H. Juanda No.99, Ciburial, Kec. Cimenyan, Kabupaten Bandung Barat"
+                  className="w-full px-4 py-2.5 rounded-xl bg-[#F6F7FB] border border-transparent focus:border-[#4941EC]/30 focus:bg-white text-xs sm:text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all resize-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-800 mb-1.5">
+                    Rentang Harga Tiket
+                  </label>
+                  <input
+                    type="text"
+                    value={formPriceRange}
+                    onChange={(e) => setFormPriceRange(e.target.value)}
+                    placeholder="Contoh: Rp 15.000 - Rp 30.000"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F7FB] border border-transparent focus:border-[#4941EC]/30 focus:bg-white text-xs text-gray-900 placeholder:text-gray-400 outline-none transition-all"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-800 mb-1.5">
+                    Jam Operasional
+                  </label>
+                  <input
+                    type="text"
+                    value={formOpeningHours}
+                    onChange={(e) => setFormOpeningHours(e.target.value)}
+                    placeholder="Contoh: 08:00 - 17:00 WIB"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F7FB] border border-transparent focus:border-[#4941EC]/30 focus:bg-white text-xs text-gray-900 placeholder:text-gray-400 outline-none transition-all"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs sm:text-sm font-semibold text-gray-800 mb-1.5">
+                  Deskripsi Wisata
+                </label>
+                <textarea
+                  rows={2}
+                  value={formDescription}
+                  onChange={(e) => setFormDescription(e.target.value)}
+                  placeholder="Deskripsi singkat daya tarik dan fasilitas destinasi..."
                   className="w-full px-4 py-2.5 rounded-xl bg-[#F6F7FB] border border-transparent focus:border-[#4941EC]/30 focus:bg-white text-xs sm:text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-all resize-none"
                 />
               </div>
@@ -1538,9 +1407,11 @@ export default function AdminPoiManagement() {
 
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-full bg-[#4941EC] hover:bg-[#3D35DA] active:scale-95 text-white text-xs font-semibold shadow-[0_4px_16px_rgba(73,65,236,0.25)] transition-all cursor-pointer"
+                  disabled={isSaving}
+                  className="px-6 py-2.5 rounded-full bg-[#4941EC] hover:bg-[#3D35DA] active:scale-95 text-white text-xs font-semibold shadow-[0_4px_16px_rgba(73,65,236,0.25)] transition-all cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
                 >
-                  Simpan Data POI
+                  {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isSaving ? 'Menyimpan...' : 'Simpan Data POI'}</span>
                 </button>
               </div>
             </form>

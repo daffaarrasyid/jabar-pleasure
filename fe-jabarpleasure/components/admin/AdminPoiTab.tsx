@@ -20,7 +20,9 @@ import {
 import {
   ApiCategory,
   ApiDestination,
+  ApiRegency,
   getCategories,
+  getRegencies,
   getAdminDestinationsPaginated,
   createAdminDestination,
   updateAdminDestination,
@@ -31,6 +33,7 @@ import AdminPoiModal from './AdminPoiModal';
 export default function AdminPoiTab() {
   const [destinations, setDestinations] = useState<ApiDestination[]>([]);
   const [categories, setCategories] = useState<ApiCategory[]>([]);
+  const [regencies, setRegencies] = useState<ApiRegency[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -65,10 +68,13 @@ export default function AdminPoiTab() {
     }, 4000);
   };
 
-  // Load categories
+  // Load categories & regencies
   useEffect(() => {
     getCategories().then((cats) => {
       if (Array.isArray(cats)) setCategories(cats);
+    });
+    getRegencies().then((regs) => {
+      if (Array.isArray(regs)) setRegencies(regs);
     });
   }, []);
 
@@ -430,6 +436,7 @@ export default function AdminPoiTab() {
         isOpen={isModalOpen}
         destination={selectedDestination}
         categories={categories}
+        regencies={regencies}
         onClose={() => setIsModalOpen(false)}
         onSave={handleSave}
         isLoading={isActionLoading}
