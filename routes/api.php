@@ -134,6 +134,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::middleware('admin')->group(function () {
         Route::get('/admin/metrics', [AdminDashboardController::class, 'metrics']);
+        Route::get('/admin/behavior-logs', [AdminDashboardController::class, 'behaviorLogs']);
+        Route::get('/admin/destinations-map', [AdminDashboardController::class, 'mapDistribution']);
+        Route::get('/admin/report-export', [AdminDashboardController::class, 'exportReport']);
         Route::get('/admin/feedbacks', [AdminDashboardController::class, 'feedbacks']);
         Route::post('/admin/feedbacks/{id}/reply', [AdminDashboardController::class, 'replyFeedback']);
         Route::patch('/admin/feedbacks/{id}/status', [AdminDashboardController::class, 'updateFeedbackStatus']);
@@ -156,6 +159,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
 // Direct fallback routes for development or token recovery
 Route::get('/admin/metrics-public', [AdminDashboardController::class, 'metrics']);
+Route::get('/admin/behavior-logs-public', [AdminDashboardController::class, 'behaviorLogs']);
+Route::get('/admin/destinations-map-public', [AdminDashboardController::class, 'mapDistribution']);
+Route::get('/admin/report-export-public', [AdminDashboardController::class, 'exportReport']);
 Route::get('/admin/feedbacks-public', [AdminDashboardController::class, 'feedbacks']);
 Route::post('/admin/feedbacks-public/{id}/reply', [AdminDashboardController::class, 'replyFeedback']);
 Route::patch('/admin/feedbacks-public/{id}/status', [AdminDashboardController::class, 'updateFeedbackStatus']);
