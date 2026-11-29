@@ -17,17 +17,23 @@ import {
   Compass,
   Camera,
   Heart,
+  Search,
+  Filter,
+  Download,
 } from 'lucide-react';
 import InspectionModal, {
   PendingSubmission,
   InspectionApprovePayload,
   mapApiSubmissionToInspection,
 } from './InspectionModal';
+import AdminPoiSpreadMapModal from './AdminPoiSpreadMapModal';
+import AdminBehaviorLogsModal from './AdminBehaviorLogsModal';
 import {
   getAdminOverviewMetrics,
   getAdminSubmissions,
   approveSubmission,
   rejectSubmission,
+  downloadAdminAnalyticsReport,
   AdminOverviewMetrics,
 } from '@/lib/api';
 
@@ -212,6 +218,9 @@ export default function AdminOverview({
   const [isActionLoading, setIsActionLoading] = useState(false);
   const [selectedSubmission, setSelectedSubmission] = useState<PendingSubmission | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSpreadMapOpen, setIsSpreadMapOpen] = useState(false);
+  const [isAllLogsOpen, setIsAllLogsOpen] = useState(false);
+  const [isExportingReport, setIsExportingReport] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ text: string; isError?: boolean } | null>(null);
   const [isLinesAnimated, setIsLinesAnimated] = useState(false);
 
@@ -290,11 +299,24 @@ export default function AdminOverview({
     }
   };
 
+  const handleExportReport = async () => {
+    setIsExportingReport(true);
+    try {
+      const filename = await downloadAdminAnalyticsReport();
+      showToast(`Laporan CSV berhasil diunduh (${filename}).`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengunduh laporan analitik.';
+      showToast(msg, true);
+    } finally {
+      setIsExportingReport(false);
+    }
+  };
+
   const kpi = metrics.kpi;
   const spatialRegions = metrics.top_spatial_regions && metrics.top_spatial_regions.length > 0
     ? metrics.top_spatial_regions
     : TOP_SPATIAL_REGIONS;
-  const liveLogs = metrics.live_behavioral_logs && metrics.live_behavioral_logs.length > 0
+  const liveLogs = Array.isArray(metrics.live_behavioral_logs)
     ? metrics.live_behavioral_logs
     : LIVE_BEHAVIORAL_LOGS;
 
@@ -493,15 +515,23 @@ export default function AdminOverview({
 
           <div className="flex items-center justify-between pt-6 border-t border-gray-100 mt-6">
             <span className="text-[11px] text-gray-400">
-              Data agregasi spasial 30 hari terakhir
+              Data agregasi spasial & analitik kategori
             </span>
             <button
               type="button"
-              onClick={() => showToast('Fitur unduh laporan analitik bulanan sedang disiapkan.')}
-              className="group/link text-xs font-semibold text-[#4941EC] hover:underline flex items-center gap-1 cursor-pointer"
+              onClick={handleExportReport}
+              disabled={isExportingReport}
+              className="group/link text-xs font-semibold text-[#4941EC] hover:underline flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
-              <span>Unduh Laporan</span>
-              <ArrowRight className="w-3.5 h-3.5 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover/link:translate-x-1 group-hover/link:scale-115" />
+              {isExportingReport ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>{isExportingReport ? 'Menyiapkan CSV...' : 'Unduh Laporan'}</span>
+              {!isExportingReport && (
+                <ArrowRight className="w-3.5 h-3.5 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover/link:translate-x-1 group-hover/link:scale-115" />
+              )}
             </button>
           </div>
         </div>
@@ -689,7 +719,7 @@ export default function AdminOverview({
             </span>
             <button
               type="button"
-              onClick={() => showToast('Membuka visualisasi peta sebaran ekspos...')}
+              onClick={() => setIsSpreadMapOpen(true)}
               className="group/link text-xs font-semibold text-[#4941EC] hover:underline flex items-center gap-1 cursor-pointer"
             >
               <span>Lihat Peta Sebaran</span>
@@ -724,16 +754,21 @@ export default function AdminOverview({
                 >
                   <div
                     className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover/item:scale-115 ${
-                      log.type === 'checkin'
-                        ? 'bg-emerald-50 text-emerald-600'
-                        : log.type === 'itinerary'
+                      log.type === 'search' || log.type === 'itinerary'
                         ? 'bg-[#EEF2FF] text-[#4941EC]'
-                        : log.type === 'journal'
+                        : log.type === 'view_detail' || log.type === 'checkin'
+                        ? 'bg-emerald-50 text-emerald-600'
+                        : log.type === 'category_filter' || log.type === 'journal'
                         ? 'bg-amber-50 text-amber-600'
+                        : log.type === 'map_click'
+                        ? 'bg-sky-50 text-sky-600'
                         : 'bg-rose-50 text-rose-600'
                     }`}
                   >
-                    {log.type === 'checkin' && <MapPin className="w-4 h-4" />}
+                    {log.type === 'search' && <Search className="w-4 h-4" />}
+                    {log.type === 'view_detail' && <Eye className="w-4 h-4" />}
+                    {log.type === 'category_filter' && <Filter className="w-4 h-4" />}
+                    {(log.type === 'map_click' || log.type === 'checkin') && <MapPin className="w-4 h-4" />}
                     {log.type === 'itinerary' && <Compass className="w-4 h-4" />}
                     {log.type === 'journal' && <Camera className="w-4 h-4" />}
                     {log.type === 'wishlist' && <Heart className="w-4 h-4" />}
@@ -767,11 +802,11 @@ export default function AdminOverview({
 
           <div className="flex items-center justify-between pt-5 border-t border-gray-100 mt-5">
             <span className="text-[11px] text-gray-400">
-              Pembaruan log otomatis via WebSocket
+              Data riil dari tabel <span className="font-mono">user_behavior_logs</span>
             </span>
             <button
               type="button"
-              onClick={() => showToast('Membuka audit trail aktivitas komunitas...')}
+              onClick={() => setIsAllLogsOpen(true)}
               className="group/link text-xs font-semibold text-[#4941EC] hover:underline flex items-center gap-1 cursor-pointer"
             >
               <span>Lihat Semua Log</span>
@@ -789,6 +824,18 @@ export default function AdminOverview({
         onClose={() => setIsModalOpen(false)}
         onApprove={handleApprove}
         onReject={handleReject}
+      />
+
+      {/* Full POI Spatial Distribution Map Modal */}
+      <AdminPoiSpreadMapModal
+        isOpen={isSpreadMapOpen}
+        onClose={() => setIsSpreadMapOpen(false)}
+      />
+
+      {/* Real User Behavior Logs Audit Modal */}
+      <AdminBehaviorLogsModal
+        isOpen={isAllLogsOpen}
+        onClose={() => setIsAllLogsOpen(false)}
       />
     </div>
   );

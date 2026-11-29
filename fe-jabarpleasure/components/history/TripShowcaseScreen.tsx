@@ -149,7 +149,6 @@ export default function TripShowcaseScreen({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [currentTime, setCurrentTime] = useState('00:00');
-  const [downloadToast, setDownloadToast] = useState<string | null>(null);
 
   const handleTogglePlay = () => {
     setIsPlaying((prev) => {
@@ -157,23 +156,6 @@ export default function TripShowcaseScreen({
       setCurrentTime(next ? '00:45' : '00:00');
       return next;
     });
-  };
-
-  const handleDownloadTimelapse = (e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    try {
-      const link = document.createElement('a');
-      link.href = '/tangkuban-parahu.jpg';
-      link.download = `timelapse-${trip.title.toLowerCase().replace(/[^a-z0-9]/g, '-')}.mp4`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setDownloadToast('Video timelapse perjalanan sedang diunduh...');
-      setTimeout(() => setDownloadToast(null), 3000);
-    } catch {
-      setDownloadToast('Gagal mengunduh timelapse perjalanan.');
-      setTimeout(() => setDownloadToast(null), 3000);
-    }
   };
 
   const handleTabChange = (tab: NavTabId) => {
@@ -243,14 +225,6 @@ export default function TripShowcaseScreen({
           </p>
         </div>
 
-        {/* Download Feedback Toast */}
-        {downloadToast && (
-          <div className="mb-3 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2 duration-200">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{downloadToast}</span>
-          </div>
-        )}
-
         {/* Interactive Video Player Card */}
         <div className="bg-white rounded-2xl overflow-hidden border border-gray-100 shadow-[0_2px_8px_rgba(0,0,0,0.02)] mb-4">
           {/* 16:9 Video Box */}
@@ -272,15 +246,16 @@ export default function TripShowcaseScreen({
               Pratinjau
             </div>
 
-            {/* Top-Right Download Timelapse Icon */}
+            {/* Top-Right Disabled Unduh Timelapse Pill with Coming Soon Badge */}
             <button
               type="button"
-              onClick={handleDownloadTimelapse}
-              className="absolute top-3 right-3 bg-black/60 hover:bg-black/85 active:scale-95 backdrop-blur-xs w-8 h-8 rounded-full flex items-center justify-center text-white/90 hover:text-white transition-all shadow-xs cursor-pointer z-10"
-              title="Download Timelapse"
-              aria-label="Download Timelapse"
+              disabled
+              aria-disabled="true"
+              title="Fitur ekspor video timelapse (.mp4) segera hadir"
+              className="absolute top-3 right-3 bg-black/60 backdrop-blur-xs px-2.5 py-1 rounded-full flex items-center gap-1.5 text-white/60 text-[10px] font-semibold cursor-not-allowed z-10 border border-white/15"
             >
-              <Download className="w-4 h-4" />
+              <Download className="w-3.5 h-3.5" />
+              <span>Coming Soon</span>
             </button>
 
             {/* Center Play/Pause Button */}
@@ -325,15 +300,6 @@ export default function TripShowcaseScreen({
                 <div className="flex items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={handleDownloadTimelapse}
-                    className="hover:text-[#60CE9F] transition-colors cursor-pointer p-0.5"
-                    title="Download Timelapse"
-                    aria-label="Download Timelapse"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setIsMuted((m) => !m)}
                     className="hover:text-[#60CE9F] transition-colors cursor-pointer"
                     title={isMuted ? 'Unmute' : 'Mute'}
@@ -363,17 +329,31 @@ export default function TripShowcaseScreen({
           </div>
         </div>
 
-        {/* Button: Buka 3D Flyover Interaktif */}
-        <div className="mb-4">
+        {/* Button: Buka 3D Flyover Interaktif & Unduh Timelapse (Coming Soon) */}
+        <div className="mb-4 flex flex-col gap-2">
           <button
             type="button"
             onClick={() => {
               router.push(`/history/${trip.id || 'latest'}/timelapse`);
             }}
-            className="w-full py-3.5 px-4 bg-[#4941EC] hover:bg-[#3D35D9] active:scale-[0.99] text-white font-semibold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 shadow-md shadow-[#4941EC]/25 transition-all cursor-pointer"
+            className="w-full min-h-[48px] py-3.5 px-4 bg-[#4941EC] hover:bg-[#3D35D9] active:scale-[0.99] text-white font-semibold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 shadow-md shadow-[#4941EC]/25 transition-all cursor-pointer"
           >
             <Compass className="w-4 h-4 text-[#60CE9F]" />
             <span>Putar Animasi 3D Flyover Interaktif</span>
+          </button>
+
+          <button
+            type="button"
+            disabled
+            aria-disabled="true"
+            title="Ekspor video timelapse (.mp4) sedang dalam pengembangan"
+            className="w-full min-h-[48px] py-3 px-4 bg-gray-100 border border-gray-200 text-gray-400 font-semibold text-xs rounded-xl flex items-center justify-center gap-2 cursor-not-allowed opacity-85"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            <span>Unduh Timelapse (.mp4)</span>
+            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold">
+              Coming Soon
+            </span>
           </button>
         </div>
 

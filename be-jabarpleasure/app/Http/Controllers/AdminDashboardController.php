@@ -11,11 +11,13 @@ use App\Models\ItineraryItem;
 use App\Models\PoiSubmission;
 use App\Models\RegencyCity;
 use App\Models\User;
+use App\Models\UserBehaviorLog;
 use App\Models\Wishlist;
 use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminDashboardController extends Controller
 {
@@ -109,12 +111,26 @@ class AdminDashboardController extends Controller
             ];
         }
 
-        // 7. Live Behavioral Logs from real user activity
+        // 7. Live Behavioral Logs from real user_behavior_logs and core actions
         $liveLogs = [];
+
+        foreach (UserBehaviorLog::with(['user:id,name', 'destination:id,name'])->latest('created_at')->limit(6)->get() as $blog) {
+            $mapped = $this->formatBehaviorLogSummary($blog);
+            $liveLogs[] = [
+                'id' => 'blog-' . $blog->id,
+                'username' => $blog->user?->name ? '@' . strtolower(str_replace(' ', '_', $blog->user->name)) : '@tamu',
+                'actionPrefix' => $mapped['prefix'],
+                'target' => $mapped['target'],
+                'timeAgo' => $blog->created_at ? $blog->created_at->diffForHumans() : 'Baru saja',
+                'type' => $mapped['type'],
+                'raw_time' => $blog->created_at ? $blog->created_at->timestamp : 0,
+            ];
+        }
+
         // Recent itineraries
         foreach (Itinerary::with('user')->latest()->limit(4)->get() as $it) {
             $liveLogs[] = [
-                'id' => (int) $it->id,
+                'id' => 'it-' . (int) $it->id,
                 'username' => '@' . ($it->user?->name ? strtolower(str_replace(' ', '_', $it->user->name)) : 'pengguna'),
                 'actionPrefix' => 'menyusun Rencana Perjalanan',
                 'target' => '"' . ($it->title ?? 'Eksplor Jawa Barat') . '"',
@@ -127,7 +143,7 @@ class AdminDashboardController extends Controller
         // Recent POI Submissions
         foreach (PoiSubmission::with('user')->latest()->limit(4)->get() as $sub) {
             $liveLogs[] = [
-                'id' => 1000 + (int) $sub->id,
+                'id' => 'sub-' . (int) $sub->id,
                 'username' => '@' . ($sub->user?->name ? strtolower(str_replace(' ', '_', $sub->user->name)) : 'pengguna'),
                 'actionPrefix' => 'mengajukan lokasi POI',
                 'target' => $sub->name,
@@ -140,7 +156,7 @@ class AdminDashboardController extends Controller
         // Recent Wishlists
         foreach (Wishlist::with(['user', 'destination'])->latest()->limit(4)->get() as $w) {
             $liveLogs[] = [
-                'id' => 2000 + (int) $w->id,
+                'id' => 'wish-' . (int) $w->id,
                 'username' => '@' . ($w->user?->name ? strtolower(str_replace(' ', '_', $w->user->name)) : 'pengguna'),
                 'actionPrefix' => 'menambahkan destinasi ke Wishlist',
                 'target' => $w->destination?->name ?? 'Destinasi Favorit',
@@ -151,20 +167,7 @@ class AdminDashboardController extends Controller
         }
 
         usort($liveLogs, fn($a, $b) => $b['raw_time'] <=> $a['raw_time']);
-        $liveLogs = array_slice($liveLogs, 0, 4);
-
-        if (empty($liveLogs)) {
-            $liveLogs = [
-                [
-                    'id' => 1,
-                    'username' => '@admin',
-                    'actionPrefix' => 'memverifikasi database spasial di',
-                    'target' => 'Kota Bandung',
-                    'timeAgo' => '5 menit yang lalu',
-                    'type' => 'checkin',
-                ],
-            ];
-        }
+        $liveLogs = array_slice($liveLogs, 0, 5);
 
         return response()->json([
             'status' => 'success',
@@ -334,5 +337,230 @@ class AdminDashboardController extends Controller
             'status' => 'success',
             'message' => 'Pesan masukan berhasil dihapus secara permanen.',
         ]);
+    }
+
+    /**
+     * Paginated list of real user_behavior_logs for Admin Overview "Lihat Semua Log".
+     */
+    public function behaviorLogs(Request $request): JsonResponse
+    {
+        $perPage = min((int) $request->input('per_page', 20), 100);
+        $actionType = trim((string) $request->input('action_type', ''));
+        $search = trim((string) $request->input('search', ''));
+
+        $query = UserBehaviorLog::with(['user:id,name,email', 'destination:id,name,slug'])
+            ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc');
+
+        if ($actionType !== '' && $actionType !== 'all') {
+            $query->where('action_type', $actionType);
+        }
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('search_query', 'ILIKE', "%{$search}%")
+                  ->orWhere('action_type', 'ILIKE', "%{$search}%")
+                  ->orWhereHas('user', function ($uq) use ($search) {
+                      $uq->where('name', 'ILIKE', "%{$search}%")
+                         ->orWhere('email', 'ILIKE', "%{$search}%");
+                  })
+                  ->orWhereHas('destination', function ($dq) use ($search) {
+                      $dq->where('name', 'ILIKE', "%{$search}%");
+                  });
+            });
+        }
+
+        $paginated = $query->paginate($perPage);
+
+        $items = collect($paginated->items())->map(function (UserBehaviorLog $log) {
+            $summary = $this->formatBehaviorLogSummary($log);
+            $userName = $log->user?->name ?? 'Tamu (Guest)';
+
+            return [
+                'id' => $log->id,
+                'user_id' => $log->user_id,
+                'is_guest' => $log->user_id === null,
+                'user_name' => $userName,
+                'username' => $log->user?->name ? '@' . strtolower(str_replace(' ', '_', $log->user->name)) : '@tamu',
+                'user_email' => $log->user?->email,
+                'action_type' => $log->action_type,
+                'action_label' => $summary['prefix'],
+                'target' => $summary['target'],
+                'destination_id' => $log->destination_id,
+                'destination_name' => $log->destination?->name,
+                'search_query' => $log->search_query,
+                'metadata' => $log->metadata ?? [],
+                'created_at' => $log->created_at?->toISOString() ?? now()->toISOString(),
+                'time_ago' => $log->created_at ? $log->created_at->diffForHumans() : 'Baru saja',
+            ];
+        });
+
+        $typeCounts = UserBehaviorLog::select('action_type', DB::raw('COUNT(*) as total'))
+            ->groupBy('action_type')
+            ->pluck('total', 'action_type');
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $items,
+            'summary' => [
+                'total' => (int) UserBehaviorLog::count(),
+                'by_action_type' => $typeCounts,
+            ],
+            'pagination' => [
+                'current_page' => $paginated->currentPage(),
+                'last_page' => $paginated->lastPage(),
+                'per_page' => $paginated->perPage(),
+                'total' => $paginated->total(),
+            ],
+        ]);
+    }
+
+    /**
+     * Lightweight spatial POI list for Admin "Lihat Peta Sebaran" modal.
+     */
+    public function mapDistribution(Request $request): JsonResponse
+    {
+        $categoryId = $request->input('category_id');
+
+        $query = Destination::with(['category:id,name,slug', 'regency:id,name'])
+            ->withCount('checkIns')
+            ->withCoordinates()
+            ->whereNotNull('location');
+
+        if (!empty($categoryId) && $categoryId !== 'all') {
+            $query->where('category_id', (int) $categoryId);
+        }
+
+        $items = $query->orderBy('id', 'asc')->get()->map(function ($dest) {
+            return [
+                'id' => $dest->id,
+                'name' => $dest->name,
+                'address' => $dest->address,
+                'latitude' => $dest->latitude !== null ? (float) $dest->latitude : null,
+                'longitude' => $dest->longitude !== null ? (float) $dest->longitude : null,
+                'category_id' => $dest->category_id,
+                'category_name' => $dest->category?->name ?? 'Wisata',
+                'category_slug' => $dest->category?->slug ?? '',
+                'regency_name' => $dest->regency?->name ?? 'Jawa Barat',
+                'check_ins_count' => (int) ($dest->check_ins_count ?? 0),
+            ];
+        })->filter(fn($item) => $item['latitude'] !== null && $item['longitude'] !== null)->values();
+
+        return response()->json([
+            'status' => 'success',
+            'total' => $items->count(),
+            'data' => $items,
+        ]);
+    }
+
+    /**
+     * Export Admin Overview analytical summary as downloadable UTF-8 CSV.
+     */
+    public function exportReport(): StreamedResponse
+    {
+        $filename = 'laporan-analitik-jabarpleasure-' . now()->format('Y-m-d') . '.csv';
+
+        $totalPoi = Destination::count();
+        $pendingSubmissions = PoiSubmission::where('status', 'pending')->count();
+        $totalUsers = User::count();
+        $totalFeedback = Feedback::count();
+        $totalBehaviorLogs = UserBehaviorLog::count();
+
+        $categories = Category::withCount('destinations')->orderBy('id')->get();
+        $regions = RegencyCity::withCount('destinations')
+            ->orderBy('destinations_count', 'desc')
+            ->get();
+        $behaviorCounts = UserBehaviorLog::select('action_type', DB::raw('COUNT(*) as total'))
+            ->groupBy('action_type')
+            ->orderBy('total', 'desc')
+            ->get();
+
+        return response()->streamDownload(function () use (
+            $totalPoi,
+            $pendingSubmissions,
+            $totalUsers,
+            $totalFeedback,
+            $totalBehaviorLogs,
+            $categories,
+            $regions,
+            $behaviorCounts
+        ) {
+            $handle = fopen('php://output', 'w');
+            // UTF-8 BOM for clean Excel compatibility
+            fwrite($handle, "\xEF\xBB\xBF");
+
+            fputcsv($handle, ['LAPORAN ANALITIK & DISTRIBUSI SPASIAL JABARPLEASURE']);
+            fputcsv($handle, ['Tanggal Ekspor', now()->toDateTimeString()]);
+            fputcsv($handle, []);
+
+            fputcsv($handle, ['RINGKASAN KPI SISTEM', 'Nilai']);
+            fputcsv($handle, ['Total POI Terdaftar', $totalPoi]);
+            fputcsv($handle, ['Pengajuan Menunggu Kurasi', $pendingSubmissions]);
+            fputcsv($handle, ['Total Pengguna Terdaftar', $totalUsers]);
+            fputcsv($handle, ['Total Masukan & Ulasan', $totalFeedback]);
+            fputcsv($handle, ['Total Log Perilaku Pengguna', $totalBehaviorLogs]);
+            fputcsv($handle, []);
+
+            fputcsv($handle, ['DISTRIBUSI KATEGORI POI', 'Slug', 'Jumlah POI', 'Persentase (%)']);
+            foreach ($categories as $cat) {
+                $pct = $totalPoi > 0 ? round(($cat->destinations_count / $totalPoi) * 100, 1) : 0;
+                fputcsv($handle, [$cat->name, $cat->slug, $cat->destinations_count, $pct]);
+            }
+            fputcsv($handle, []);
+
+            fputcsv($handle, ['DISTRIBUSI SPASIAL KABUPATEN/KOTA', 'Jumlah POI', 'Total Check-in', 'Item Rencana Perjalanan']);
+            foreach ($regions as $reg) {
+                $checkInsCount = CheckIn::whereHas('destination', fn($q) => $q->where('regency_id', $reg->id))->count();
+                $itinerariesCount = ItineraryItem::whereHas('destination', fn($q) => $q->where('regency_id', $reg->id))->count();
+                fputcsv($handle, [$reg->name, $reg->destinations_count, $checkInsCount, $itinerariesCount]);
+            }
+            fputcsv($handle, []);
+
+            fputcsv($handle, ['RINGKASAN LOG PERILAKU PENGGUNA', 'Jumlah Aktivitas']);
+            foreach ($behaviorCounts as $row) {
+                fputcsv($handle, [$row->action_type, $row->total]);
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=utf-8',
+            'Cache-Control' => 'no-store, no-cache',
+        ]);
+    }
+
+    /**
+     * Format a UserBehaviorLog row into a readable action summary.
+     */
+    private function formatBehaviorLogSummary(UserBehaviorLog $log): array
+    {
+        $meta = is_array($log->metadata) ? $log->metadata : [];
+
+        return match ($log->action_type) {
+            'search' => [
+                'prefix' => 'mencari destinasi',
+                'target' => '"' . ($log->search_query ?: 'destinasi') . '"',
+                'type' => 'search',
+            ],
+            'view_detail' => [
+                'prefix' => 'melihat detail destinasi',
+                'target' => $log->destination?->name ?? ($meta['name'] ?? 'Destinasi Wisata'),
+                'type' => 'view_detail',
+            ],
+            'category_filter' => [
+                'prefix' => 'memfilter kategori',
+                'target' => $meta['category'] ?? 'Semua',
+                'type' => 'category_filter',
+            ],
+            'map_click' => [
+                'prefix' => 'mengklik marker peta',
+                'target' => $log->destination?->name ?? ($meta['label'] ?? 'Titik Peta'),
+                'type' => 'map_click',
+            ],
+            default => [
+                'prefix' => 'melakukan aktivitas ' . $log->action_type,
+                'target' => $log->destination?->name ?? ($log->search_query ?: '-'),
+                'type' => 'checkin',
+            ],
+        };
     }
 }

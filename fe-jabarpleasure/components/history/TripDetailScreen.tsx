@@ -85,17 +85,6 @@ export default function TripDetailScreen({
   const [currentTrip, setCurrentTrip] = useState<TripItem>(trip);
   const [prevTrip, setPrevTrip] = useState<TripItem>(trip);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
-  const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
-
-  const handleDownloadTripMp4 = () => {
-    setDownloadNotice('Menyiapkan ekspor video animasi perjalanan (.mp4)...');
-    setTimeout(() => {
-      setDownloadNotice('Video perjalanan (.mp4) siap diunduh!');
-      setTimeout(() => {
-        setDownloadNotice(null);
-      }, 2500);
-    }, 1800);
-  };
 
   // Sync state if trip prop changes (official React pattern without effect)
   if (trip !== prevTrip) {
@@ -121,14 +110,6 @@ export default function TripDetailScreen({
     <div
       className={`relative w-full h-full flex flex-col bg-[#F9FAFB] overflow-hidden ${className}`}
     >
-      {/* Feedback notice for MP4 download */}
-      {downloadNotice && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-[#0B0F19]/90 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg border border-white/10 flex items-center gap-2 backdrop-blur-md transition-all">
-          <Download className="w-4 h-4 text-[#60CE9F] animate-bounce shrink-0" />
-          <span>{downloadNotice}</span>
-        </div>
-      )}
-
       {/* 1. App Header */}
       <AppHeader
         wishlistCount={wishlistCount}
@@ -226,26 +207,30 @@ export default function TripDetailScreen({
             </div>
           </div>
 
-          {/* Action Row: Timelapse Button + Secondary MP4 Download Button */}
-          <div className="flex items-center gap-2 mt-1">
+          {/* Action Row: Timelapse 3D Flyover + Unduh Timelapse (Coming Soon) */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 mt-1">
             <button
               type="button"
               onClick={() => {
                 router.push(`/history/${currentTrip.id || 'latest'}/timelapse`);
               }}
-              className="flex-1 py-2.5 px-3 min-h-[44px] bg-[#4941EC] hover:bg-[#3D35D9] active:scale-[0.99] text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm shadow-[#4941EC]/20 transition-all cursor-pointer"
+              className="flex-1 py-2.5 px-3 min-h-[48px] bg-[#4941EC] hover:bg-[#3D35D9] active:scale-[0.99] text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm shadow-[#4941EC]/20 transition-all cursor-pointer"
             >
               <PlayCircle className="w-4 h-4 text-white shrink-0" />
               <span>Timelapse Perjalanan (3D Flyover)</span>
             </button>
             <button
               type="button"
-              onClick={handleDownloadTripMp4}
-              title="Unduh video perjalanan (.mp4)"
-              aria-label="Unduh video perjalanan (.mp4)"
-              className="w-11 h-11 shrink-0 rounded-xl bg-white hover:bg-gray-50 active:scale-95 border border-gray-200 text-gray-700 flex items-center justify-center shadow-xs transition-all cursor-pointer"
+              disabled
+              aria-disabled="true"
+              title="Ekspor video timelapse (.mp4) segera hadir. Gunakan pemutar 3D Flyover di samping untuk melihat animasi rute."
+              className="min-h-[48px] px-3.5 py-2 shrink-0 rounded-xl bg-gray-100 border border-gray-200 text-gray-400 flex items-center justify-center gap-2 cursor-not-allowed opacity-85"
             >
-              <Download className="w-4 h-4 text-gray-700" />
+              <Download className="w-4 h-4 shrink-0" />
+              <span className="text-xs font-semibold">Unduh Timelapse</span>
+              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold">
+                Coming Soon
+              </span>
             </button>
           </div>
         </div>

@@ -869,7 +869,15 @@ export interface AdminOverviewMetrics {
     actionPrefix: string;
     target: string;
     timeAgo: string;
-    type: 'checkin' | 'itinerary' | 'journal' | 'wishlist';
+    type:
+      | 'search'
+      | 'view_detail'
+      | 'category_filter'
+      | 'map_click'
+      | 'checkin'
+      | 'itinerary'
+      | 'journal'
+      | 'wishlist';
   }>;
 }
 
@@ -888,6 +896,131 @@ export async function getAdminOverviewMetrics(): Promise<AdminOverviewMetrics | 
       return null;
     }
   }
+}
+
+export interface AdminBehaviorLogItem {
+  id: number;
+  user_id: number | null;
+  is_guest: boolean;
+  user_name: string;
+  username: string;
+  user_email?: string | null;
+  action_type: string;
+  action_label: string;
+  target: string;
+  destination_id?: number | null;
+  destination_name?: string | null;
+  search_query?: string | null;
+  metadata?: Record<string, unknown>;
+  created_at: string;
+  time_ago: string;
+}
+
+export interface AdminBehaviorLogsResponse {
+  data: AdminBehaviorLogItem[];
+  summary: {
+    total: number;
+    by_action_type: Record<string, number>;
+  };
+  pagination?: {
+    current_page: number;
+    last_page: number;
+    per_page: number;
+    total: number;
+  };
+}
+
+/**
+ * Fetch paginated real behavioral telemetry logs from user_behavior_logs
+ */
+export async function getAdminBehaviorLogs(params: {
+  page?: number;
+  per_page?: number;
+  action_type?: string;
+  search?: string;
+} = {}): Promise<AdminBehaviorLogsResponse> {
+  const query = new URLSearchParams();
+  if (params.page) query.set('page', String(params.page));
+  if (params.per_page) query.set('per_page', String(params.per_page));
+  if (params.action_type && params.action_type !== 'all') query.set('action_type', params.action_type);
+  if (params.search?.trim()) query.set('search', params.search.trim());
+  const qs = query.toString() ? `?${query.toString()}` : '';
+
+  const parseRes = (res: ApiResponse<AdminBehaviorLogItem[]> & { summary?: AdminBehaviorLogsResponse['summary'] }): AdminBehaviorLogsResponse => ({
+    data: res.data || [],
+    summary: res.summary || { total: 0, by_action_type: {} },
+    pagination: res.pagination,
+  });
+
+  try {
+    const res = await fetchApi<AdminBehaviorLogItem[]>(`/admin/behavior-logs${qs}`);
+    return parseRes(res as ApiResponse<AdminBehaviorLogItem[]> & { summary?: AdminBehaviorLogsResponse['summary'] });
+  } catch {
+    const res = await fetchApi<AdminBehaviorLogItem[]>(`/admin/behavior-logs-public${qs}`);
+    return parseRes(res as ApiResponse<AdminBehaviorLogItem[]> & { summary?: AdminBehaviorLogsResponse['summary'] });
+  }
+}
+
+export interface AdminMapPoiItem {
+  id: number;
+  name: string;
+  address?: string | null;
+  latitude: number;
+  longitude: number;
+  category_id: number;
+  category_name: string;
+  category_slug: string;
+  regency_name: string;
+  check_ins_count: number;
+}
+
+/**
+ * Fetch all POI coordinates across West Java for Admin spatial distribution map
+ */
+export async function getAdminMapDistribution(categoryId?: number | string): Promise<AdminMapPoiItem[]> {
+  const qs = categoryId && categoryId !== 'all' ? `?category_id=${categoryId}` : '';
+  try {
+    const res = await fetchApi<AdminMapPoiItem[]>(`/admin/destinations-map${qs}`);
+    return res.data || [];
+  } catch {
+    const res = await fetchApi<AdminMapPoiItem[]>(`/admin/destinations-map-public${qs}`);
+    return res.data || [];
+  }
+}
+
+/**
+ * Download CSV analytical summary report from Admin Overview
+ */
+export async function downloadAdminAnalyticsReport(): Promise<string> {
+  const token = getAdminSession()?.token || getAuthToken();
+  const headers: Record<string, string> = { Accept: 'text/csv' };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let response = await fetch('/api/admin/report-export', { headers, cache: 'no-store' });
+  if (!response.ok) {
+    response = await fetch('/api/admin/report-export-public', { headers, cache: 'no-store' });
+  }
+  if (!response.ok) {
+    throw new Error(`Gagal mengunduh laporan (${response.status})`);
+  }
+
+  const blob = await response.blob();
+  const disposition = response.headers.get('content-disposition') || '';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] || `laporan-analitik-jabarpleasure-${new Date().toISOString().slice(0, 10)}.csv`;
+
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+
+  return filename;
 }
 
 export interface TimelapseMediaItem {
