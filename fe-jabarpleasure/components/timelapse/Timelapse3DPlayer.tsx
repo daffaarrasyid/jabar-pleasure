@@ -328,7 +328,8 @@ export default function Timelapse3DPlayer({
   const updatePinScreenPos = useCallback(() => {
     const map = mapRef.current;
     if (!map || !activeStop) return;
-    const pos = map.project(activeStop.coordinates);
+    const anchorCoord = carRoadStopCoordRef.current || activeStop.coordinates;
+    const pos = map.project(anchorCoord);
     setPinScreenPos({ x: pos.x, y: pos.y });
     if (mapContainerRef.current) {
       const rect = mapContainerRef.current.getBoundingClientRect();
@@ -484,16 +485,17 @@ export default function Timelapse3DPlayer({
           el.innerHTML = '✓';
         }
 
-        // Ease camera to position destination pin in lower-middle so popup stays well inside viewport
+        // Ease camera to keep the car icon centered horizontally in lower-middle so popup sits centered above it
         const map = mapRef.current;
         if (map && stop) {
+          const focusCoord = carRoadStopCoordRef.current || stop.coordinates;
           map.flyTo({
-            center: stop.coordinates,
+            center: focusCoord,
             zoom: 15.8,
             pitch: 45,
             bearing: camBearingRef.current,
-            offset: [0, 95],
-            duration: 900,
+            offset: [0, 85],
+            duration: 850,
             essential: true,
           });
         }

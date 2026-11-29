@@ -72,52 +72,44 @@ export default function TimelapseFloatingCard({
 
   const viewportW = containerBounds?.width || (typeof window !== 'undefined' ? window.innerWidth : 400);
   const viewportH = containerBounds?.height || (typeof window !== 'undefined' ? window.innerHeight : 760);
-  const horizontalMargin = 12;
+  const horizontalMargin = 16;
   const cardWidth = Math.min(312, Math.max(240, viewportW - horizontalMargin * 2));
   const halfW = cardWidth / 2;
   const minAnchorY = hasMedia ? 320 : 255;
 
-  const clampedX = screenPos
-    ? Math.max(halfW + horizontalMargin, Math.min(viewportW - halfW - horizontalMargin, screenPos.x))
-    : viewportW / 2;
+  // Keep popup centered horizontally in the viewport above the car icon
+  const centerX = viewportW / 2;
+  const anchorX = screenPos ? screenPos.x : centerX;
+  const clampedX = Math.max(halfW + horizontalMargin, Math.min(viewportW - halfW - horizontalMargin, centerX));
   const clampedY = screenPos
-    ? Math.max(minAnchorY, Math.min(viewportH - 28, screenPos.y - 22))
-    : viewportH * 0.42;
+    ? Math.max(minAnchorY, Math.min(viewportH - 36, screenPos.y - 28))
+    : Math.round(viewportH * 0.45);
   const caretOffset = screenPos
-    ? Math.max(-halfW + 24, Math.min(halfW - 24, screenPos.x - clampedX))
+    ? Math.max(-halfW + 24, Math.min(halfW - 24, anchorX - clampedX))
     : 0;
 
-  const cardStyle: React.CSSProperties = screenPos
-    ? {
+  return (
+    <div
+      style={{
         position: 'absolute',
         left: `${clampedX}px`,
         top: `${clampedY}px`,
         width: `${cardWidth}px`,
-        transform: 'translate(-50%, -100%)',
         zIndex: 50,
-      }
-    : {
-        position: 'fixed',
-        left: '50%',
-        top: '40%',
-        width: `${cardWidth}px`,
-        transform: 'translate(-50%, -50%)',
-        zIndex: 50,
-      };
-
-  return (
-    <AnimatePresence>
-      <motion.div
-        key={`stop-card-${stop.id}-${stopIndex}`}
-        initial={{ opacity: 0, scale: 0.65, y: 15 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.75, y: 10 }}
-        transition={{ type: 'spring', damping: 24, stiffness: 320 }}
-        onMouseEnter={() => setIsPaused(true)}
-        onMouseLeave={() => setIsPaused(false)}
-        style={cardStyle}
-        className="select-none pointer-events-auto"
-      >
+      }}
+      className="-translate-x-1/2 -translate-y-full select-none pointer-events-auto"
+    >
+      <AnimatePresence>
+        <motion.div
+          key={`stop-card-${stop.id}-${stopIndex}`}
+          initial={{ opacity: 0, scale: 0.85, y: 12 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.9, y: 8 }}
+          transition={{ type: 'spring', damping: 24, stiffness: 320 }}
+          onMouseEnter={() => setIsPaused(true)}
+          onMouseLeave={() => setIsPaused(false)}
+          className="relative w-full"
+        >
         {/* Main Floating Card Container */}
         <div className="relative bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_18px_42px_rgba(0,0,0,0.38)] border border-white/60 overflow-hidden flex flex-col">
           {/* Top Banner (Photo or Compact Icon Header) */}
@@ -224,14 +216,15 @@ export default function TimelapseFloatingCard({
           </div>
         </div>
 
-        {/* Downward Speech Bubble Caret pointing directly to the map pin */}
-        {screenPos && (
-          <div
-            className="absolute -bottom-2 -translate-x-1/2 w-4 h-4 bg-white/95 rotate-45 border-r border-b border-gray-200/60 shadow-xs pointer-events-none"
-            style={{ left: `calc(50% + ${caretOffset}px)` }}
-          />
-        )}
-      </motion.div>
-    </AnimatePresence>
+          {/* Downward Speech Bubble Caret pointing directly toward the car icon */}
+          {screenPos && (
+            <div
+              className="absolute -bottom-2 -translate-x-1/2 w-4 h-4 bg-white/95 rotate-45 border-r border-b border-gray-200/60 shadow-xs pointer-events-none"
+              style={{ left: `calc(50% + ${caretOffset}px)` }}
+            />
+          )}
+        </motion.div>
+      </AnimatePresence>
+    </div>
   );
 }
