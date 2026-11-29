@@ -11,6 +11,7 @@ import {
   getFeaturedDestinations,
   getNearbyDestinations,
   searchDestinations,
+  logUserBehavior,
   ApiDestination,
 } from '@/lib/api';
 import { getCategoryMeta } from '@/lib/categoryMeta';
@@ -76,37 +77,41 @@ export default function TopDestinationsView({
     const cat = selectedCategory !== 'Semua' ? selectedCategory : undefined;
     const search = searchQuery.trim();
 
-    // 1. If user is actively searching with keyword
+    // 1. If user is actively searching with keyword (debounced 300ms to prevent request/log spam)
     if (search.length > 0) {
-      searchDestinations(search, { category: cat, lat, lng })
-        .then((items) => {
-          if (!isMounted) return;
-          const mapped: TopDestinationItem[] = items.slice(0, 10).map((dest: ApiDestination, idx: number) => {
-            const meta = getCategoryMeta(dest.category?.name, idx);
-            const distStr = dest.distance_km ? `${dest.distance_km} km` : 'Dekat Anda';
-            const locStr = dest.regency?.name || 'Jawa Barat';
+      const timer = setTimeout(() => {
+        searchDestinations(search, { category: cat, lat, lng, limit: 20 })
+          .then((items) => {
+            if (!isMounted) return;
+            const mapped: TopDestinationItem[] = items.slice(0, 20).map((dest: ApiDestination, idx: number) => {
+              const meta = getCategoryMeta(dest.category?.name, idx);
+              const distStr = dest.distance_km ? `${dest.distance_km} km` : 'Dekat Anda';
+              const locStr = dest.regency?.name || 'Jawa Barat';
 
-            return {
-              id: dest.id,
-              name: dest.name,
-              category: dest.category?.name || 'Wisata',
-              visitorsCount: dest.check_ins_count ?? 0,
-              distance: distStr,
-              regency: locStr,
-              image: dest.cover_image_url || meta.fallbackImage,
-              slug: dest.slug,
-            };
+              return {
+                id: dest.id,
+                name: dest.name,
+                category: dest.category?.name || 'Wisata',
+                visitorsCount: dest.check_ins_count ?? 0,
+                distance: distStr,
+                regency: locStr,
+                image: dest.cover_image_url || meta.fallbackImage,
+                slug: dest.slug,
+              };
+            });
+            setDestinations(mapped);
+          })
+          .catch((err) => {
+            console.warn('Search error in full view:', err);
+          })
+          .finally(() => {
+            if (isMounted) setIsLoading(false);
           });
-          setDestinations(mapped);
-        })
-        .catch((err) => {
-          console.warn('Search error in full view:', err);
-        })
-        .finally(() => {
-          if (isMounted) setIsLoading(false);
-        });
+      }, 300);
+
       return () => {
         isMounted = false;
+        clearTimeout(timer);
       };
     }
 
@@ -281,7 +286,17 @@ export default function TopDestinationsView({
         {/* Category Carousel Filter */}
         <CategoryFilter
           selectedCategory={selectedCategory}
-          onSelectCategory={setSelectedCategory}
+          onSelectCategory={(cat) => {
+            setSelectedCategory(cat);
+            logUserBehavior({
+              action_type: 'category_filter',
+              metadata: {
+                category: cat,
+                mode,
+                source: 'top_destinations',
+              },
+            });
+          }}
         />
 
         {/* Destination List (Top 10 Grid) */}

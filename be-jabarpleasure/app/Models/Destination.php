@@ -109,31 +109,46 @@ class Destination extends Model
     }
 
     /**
-     * Scope query to search by name or address.
+     * Scope query to search case-insensitively across name, address, description, regency, and category.
      */
     public function scopeSearch(Builder $query, ?string $keyword): Builder
     {
-        if (empty($keyword)) {
+        $trimmed = trim((string) $keyword);
+        if ($trimmed === '') {
             return $query;
         }
 
-        return $query->where(function ($q) use ($keyword) {
-            $q->where('destinations.name', 'ILIKE', "%{$keyword}%")
-              ->orWhere('destinations.address', 'ILIKE', "%{$keyword}%");
+        return $query->where(function ($q) use ($trimmed) {
+            $q->where('destinations.name', 'ILIKE', "%{$trimmed}%")
+              ->orWhere('destinations.address', 'ILIKE', "%{$trimmed}%")
+              ->orWhere('destinations.description', 'ILIKE', "%{$trimmed}%")
+              ->orWhereHas('regency', function ($rq) use ($trimmed) {
+                  $rq->where('name', 'ILIKE', "%{$trimmed}%");
+              })
+              ->orWhereHas('category', function ($cq) use ($trimmed) {
+                  $cq->where('name', 'ILIKE', "%{$trimmed}%");
+              });
         });
     }
 
     /**
-     * Scope query by category slug or id.
+     * Scope query by category slug, id, or case-insensitive name.
      */
     public function scopeFilterCategory(Builder $query, ?string $category): Builder
     {
-        if (empty($category) || strtolower($category) === 'semua') {
+        $trimmed = trim((string) $category);
+        if ($trimmed === '' || strtolower($trimmed) === 'semua') {
             return $query;
         }
 
-        return $query->whereHas('category', function ($q) use ($category) {
-            $q->where('slug', $category)->orWhere('name', 'ILIKE', $category);
+        return $query->whereHas('category', function ($q) use ($trimmed) {
+            if (is_numeric($trimmed)) {
+                $q->where('id', (int) $trimmed);
+            } else {
+                $q->where('slug', 'ILIKE', $trimmed)
+                  ->orWhere('name', 'ILIKE', $trimmed)
+                  ->orWhere('name', 'ILIKE', "%{$trimmed}%");
+            }
         });
     }
 

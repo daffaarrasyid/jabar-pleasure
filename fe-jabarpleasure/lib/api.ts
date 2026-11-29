@@ -1367,4 +1367,59 @@ export const getAdminFeedback = async (params: any = {}) => {
   return res.data;
 };
 
+export type BehaviorActionType =
+  | 'search'
+  | 'view_detail'
+  | 'category_filter'
+  | 'map_click'
+  | (string & {});
+
+export interface UserBehaviorPayload {
+  action_type: BehaviorActionType;
+  destination_id?: number | string | null;
+  search_query?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * Send non-blocking user behavioral telemetry to /api/behavior-logs.
+ * Never throws or interrupts user flows.
+ */
+export function logUserBehavior(payload: UserBehaviorPayload): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const token = getAuthToken();
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const numericDestId =
+      payload.destination_id !== undefined &&
+      payload.destination_id !== null &&
+      !Number.isNaN(Number(payload.destination_id))
+        ? Number(payload.destination_id)
+        : null;
+
+    void fetch('/api/behavior-logs', {
+      method: 'POST',
+      headers,
+      keepalive: true,
+      body: JSON.stringify({
+        action_type: payload.action_type,
+        destination_id: numericDestId,
+        search_query: payload.search_query ?? null,
+        metadata: payload.metadata ?? {},
+      }),
+    }).catch(() => {
+      // Non-blocking telemetry: silently ignore network failures
+    });
+  } catch {
+    // Non-blocking telemetry: silently ignore unexpected failures
+  }
+}
+
 

@@ -9,7 +9,7 @@ import SearchBar from '@/components/home/SearchBar';
 import MapExplorationFilter from '@/components/map/MapExplorationFilter';
 import NearbyResultsSheet, { NearbyDestination } from '@/components/map/NearbyResultsSheet';
 import { MarkerData } from '@/components/map/WebGisMap';
-import { getNearbyDestinations, searchDestinations, ApiDestination, createItinerary, ApiItinerary } from '@/lib/api';
+import { getNearbyDestinations, searchDestinations, logUserBehavior, ApiDestination, createItinerary, ApiItinerary } from '@/lib/api';
 import { fetchRoadRoute } from '@/lib/routing';
 import { getStoredUserLocation, setStoredUserLocation } from '@/lib/locationStorage';
 
@@ -186,8 +186,8 @@ export default function MapScreen({
       try {
         let items: ApiDestination[] = [];
 
-        if (search.trim().length >= 2) {
-          // Gunakan search endpoint jika ada kata kunci
+        if (search.trim().length >= 1) {
+          // Gunakan search endpoint global (tanpa paksaan radius ST_DWithin) jika ada kata kunci
           items = await searchDestinations(search.trim(), {
             category: cat !== 'Semua' ? cat : undefined,
             lat,
@@ -219,7 +219,7 @@ export default function MapScreen({
         setDestinations(transformed);
 
         // Jika ada hasil pencarian teks, fokus ke hasil pertama
-        if (search.trim().length >= 2 && transformed.length > 0) {
+        if (search.trim().length >= 1 && transformed.length > 0) {
           setMapCenter(transformed[0].coordinates);
           setZoomLevel(14);
         }
@@ -481,8 +481,16 @@ export default function MapScreen({
 
   // Handler saat user toggle kategori
   const handleToggleCategory = (category: string) => {
-    setSelectedCategory((prev) => (prev === category ? 'Semua' : category));
     const nextCategory = selectedCategory === category ? 'Semua' : category;
+    setSelectedCategory(nextCategory);
+    logUserBehavior({
+      action_type: 'category_filter',
+      metadata: {
+        category: nextCategory,
+        radius_km: radius,
+        source: 'map_filter',
+      },
+    });
     const activeLat = userLocation?.lat || DEFAULT_CENTER[0];
     const activeLng = userLocation?.lng || DEFAULT_CENTER[1];
     fetchDestinationsData(activeLat, activeLng, radius, nextCategory, searchQuery);
@@ -535,6 +543,16 @@ export default function MapScreen({
   const handleMarkerClick = (marker: MarkerData) => {
     setActiveDestinationId(marker.id);
     setMapCenter(marker.coordinates);
+    logUserBehavior({
+      action_type: 'map_click',
+      destination_id: marker.id,
+      metadata: {
+        label: marker.label,
+        category: marker.category ?? null,
+        coordinates: marker.coordinates,
+        source: 'map_marker',
+      },
+    });
   };
 
   // Handler klik kartu destinasi pada bottom sheet

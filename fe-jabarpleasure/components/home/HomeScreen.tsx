@@ -15,7 +15,7 @@ import TopDestinationsView from '@/components/home/TopDestinationsView';
 import CategoryFilterModal from '@/components/home/CategoryFilterModal';
 import DestinationDetailModal, { DestinationDetailData } from '@/components/ui/DestinationDetailModal';
 import LocationReferenceModal, { JABAR_PRESET_CITIES } from '@/components/common/LocationReferenceModal';
-import { searchDestinations, ApiDestination } from '@/lib/api';
+import { searchDestinations, ApiDestination, logUserBehavior } from '@/lib/api';
 import {
   getStoredUserLocation,
   setStoredUserLocation,
@@ -267,6 +267,17 @@ export default function HomeScreen({
     }
   };
 
+  const handleSelectCategory = (category: string, source: 'carousel' | 'modal' | 'reset' = 'carousel') => {
+    setSelectedCategory(category);
+    logUserBehavior({
+      action_type: 'category_filter',
+      metadata: {
+        category,
+        source: `home_${source}`,
+      },
+    });
+  };
+
   const isSearchActive = searchQuery.trim().length > 0;
 
   if (viewMode === 'top-destinations' || viewMode === 'see-all-featured' || viewMode === 'see-all-nearby') {
@@ -325,7 +336,7 @@ export default function HomeScreen({
         {/* Categories Horizontal Carousel */}
         <CategoryFilter
           selectedCategory={selectedCategory}
-          onSelectCategory={setSelectedCategory}
+          onSelectCategory={(cat) => handleSelectCategory(cat, 'carousel')}
         />
 
         {/* Conditional Rendering: Search Results vs Standard Home Feed */}
@@ -383,7 +394,7 @@ export default function HomeScreen({
                 {selectedCategory !== 'Semua' && (
                   <button
                     type="button"
-                    onClick={() => setSelectedCategory('Semua')}
+                    onClick={() => handleSelectCategory('Semua', 'reset')}
                     className="mt-4 px-4 py-2 bg-[#EEF0FF] text-[#4941EC] text-xs font-semibold rounded-xl hover:bg-[#E0E4FF] transition-colors cursor-pointer"
                   >
                     Reset Filter Kategori ({selectedCategory})
@@ -528,7 +539,7 @@ export default function HomeScreen({
         isOpen={isFilterModalOpen}
         selectedCategory={selectedCategory}
         onClose={() => setIsFilterModalOpen(false)}
-        onApply={(cat) => setSelectedCategory(cat)}
+        onApply={(cat) => handleSelectCategory(cat, 'modal')}
       />
 
       {/* Form Ajukan Destinasi Baru Modal */}

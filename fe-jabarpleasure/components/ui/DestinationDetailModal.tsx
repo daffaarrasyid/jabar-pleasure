@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   Heart,
@@ -8,7 +8,7 @@ import {
   CheckCircle2,
   Users,
 } from 'lucide-react';
-import { toggleWishlist } from '@/lib/api';
+import { logUserBehavior, toggleWishlist } from '@/lib/api';
 import { getCategoryMeta } from '@/lib/categoryMeta';
 
 export interface DestinationDetailData {
@@ -56,6 +56,29 @@ export default function DestinationDetailModal({
 }: DestinationDetailModalProps) {
   const [internalSaved, setInternalSaved] = useState<boolean | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const lastLoggedDetailRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !destination) {
+      lastLoggedDetailRef.current = null;
+      return;
+    }
+
+    const detailKey = String(destination.id);
+    if (lastLoggedDetailRef.current === detailKey) return;
+    lastLoggedDetailRef.current = detailKey;
+
+    logUserBehavior({
+      action_type: 'view_detail',
+      destination_id: destination.id,
+      metadata: {
+        name: destination.name,
+        category: destination.category ?? null,
+        regency: destination.regency ?? null,
+        slug: destination.slug ?? null,
+      },
+    });
+  }, [isOpen, destination]);
 
   // Compute active saved state without synchronous setState inside an effect
   const isSaved =

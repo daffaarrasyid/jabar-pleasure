@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Destination;
 use App\Models\RegencyCity;
 use App\Models\User;
+use App\Services\BehaviorLogService;
 use App\Services\DestinationImageService;
 use App\Services\NotificationService;
 use App\Services\RegencyResolverService;
@@ -50,7 +51,7 @@ class DestinationController extends Controller
         }
 
         if (is_numeric($lat) && is_numeric($lng)) {
-            if (is_numeric($radius)) {
+            if (is_numeric($radius) && (float) $radius > 0) {
                 $query->whereRaw(
                     "ST_DWithin(location::geography, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography, ?)",
                     [(float) $lng, (float) $lat, (float) $radius * 1000]
@@ -242,8 +243,11 @@ class DestinationController extends Controller
     /**
      * Show single destination by slug or ID.
      */
-    public function show(string $slugOrId): JsonResponse
-    {
+    public function show(
+        Request $request,
+        string $slugOrId,
+        BehaviorLogService $behaviorLogService
+    ): JsonResponse {
         $query = Destination::with(['category', 'regency'])
             ->withCount('checkIns')
             ->withCoordinates();
@@ -261,6 +265,18 @@ class DestinationController extends Controller
             ], 404);
         }
 
+        $behaviorLogService->log(
+            $request,
+            'view_detail',
+            $destination->id,
+            null,
+            [
+                'slug' => $destination->slug,
+                'name' => $destination->name,
+                'source' => 'api_show',
+            ]
+        );
+
         return response()->json([
             'status' => 'success',
             'data' => $destination,
@@ -268,14 +284,16 @@ class DestinationController extends Controller
     }
 
     /**
-     * Search destinations by name, cluster, or city.
+     * Global search destinations by keyword and optional category (PostgreSQL ILIKE).
+     * Never forces ST_DWithin radius filtering unless a positive radius is explicitly supplied.
      */
-    public function search(Request $request): JsonResponse
+    public function search(Request $request, BehaviorLogService $behaviorLogService): JsonResponse
     {
-        $queryText = trim($request->input('q', $request->input('search', '')));
+        $queryText = trim((string) $request->input('q', $request->input('search', '')));
         $category = $request->input('category');
         $lat = $request->input('lat');
         $lng = $request->input('lng');
+        $radius = $request->input('radius');
         $limit = min((int) $request->input('limit', 20), 50);
 
         if (empty($queryText) && empty($category)) {
@@ -291,6 +309,11 @@ class DestinationController extends Controller
 
         if (!empty($queryText)) {
             $query->search($queryText);
+            // Prioritize direct name matches before address/description matches
+            $query->orderByRaw(
+                "CASE WHEN destinations.name ILIKE ? THEN 0 WHEN destinations.name ILIKE ? THEN 1 ELSE 2 END ASC",
+                [$queryText, "%{$queryText}%"]
+            );
         }
 
         if (!empty($category)) {
@@ -300,6 +323,13 @@ class DestinationController extends Controller
         $sortBy = $request->input('sort_by');
 
         if (is_numeric($lat) && is_numeric($lng)) {
+            if (is_numeric($radius) && (float) $radius > 0) {
+                $query->whereRaw(
+                    "ST_DWithin(location::geography, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography, ?)",
+                    [(float) $lng, (float) $lat, (float) $radius * 1000]
+                );
+            }
+
             $query->selectRaw(
                 "ROUND((ST_Distance(location::geography, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography) / 1000.0)::numeric, 1) as distance_km",
                 [(float) $lng, (float) $lat]
@@ -314,13 +344,28 @@ class DestinationController extends Controller
         } else {
             if ($sortBy === 'visitors' || $sortBy === 'popular') {
                 $query->orderBy('check_ins_count', 'desc')
-                      ->orderBy('id', 'asc');
+                      ->orderBy('id', 'desc');
             } else {
-                $query->orderBy('id', 'asc');
+                $query->orderBy('id', 'desc');
             }
         }
 
         $results = $query->limit($limit)->get();
+
+        // Non-blocking search telemetry
+        if (!empty($queryText)) {
+            $behaviorLogService->log(
+                $request,
+                'search',
+                null,
+                $queryText,
+                [
+                    'category' => $category ?: 'Semua',
+                    'results_count' => $results->count(),
+                    'radius_km' => is_numeric($radius) && (float) $radius > 0 ? (float) $radius : null,
+                ]
+            );
+        }
 
         return response()->json([
             'status' => 'success',
