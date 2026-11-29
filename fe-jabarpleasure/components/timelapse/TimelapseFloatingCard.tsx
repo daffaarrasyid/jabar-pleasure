@@ -110,8 +110,8 @@ export default function TimelapseFloatingCard({
           onMouseLeave={() => setIsPaused(false)}
           className="relative w-full"
         >
-        {/* Main Floating Card Container */}
-        <div className="relative bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_18px_42px_rgba(0,0,0,0.38)] border border-white/60 overflow-hidden flex flex-col">
+          {/* Main Floating Card Container */}
+          <div className="relative bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_18px_42px_rgba(0,0,0,0.38)] border border-white/60 overflow-hidden flex flex-col">
           {/* Top Banner (Photo or Compact Icon Header) */}
           {hasMedia ? (
             <div className="relative w-full h-28 bg-gray-900 overflow-hidden">
