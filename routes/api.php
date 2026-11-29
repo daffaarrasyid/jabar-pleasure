@@ -11,6 +11,7 @@ use App\Http\Controllers\JournalMediaController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PoiSubmissionController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\UserBehaviorLogController;
 use App\Http\Controllers\WishlistController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -43,6 +44,7 @@ Route::get('/destinations/nearby', [DestinationController::class, 'nearby']);
 Route::get('/destinations/search', [DestinationController::class, 'search']);
 Route::get('/destinations/{slug}', [DestinationController::class, 'show']);
 Route::get('/trips/{id}/timelapse', [ItineraryController::class, 'timelapse']);
+Route::post('/behavior-logs', [UserBehaviorLogController::class, 'store']);
 
 /*
 |--------------------------------------------------------------------------
