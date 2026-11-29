@@ -8,8 +8,8 @@ import WishlistScreen from '@/components/wishlist/WishlistScreen';
 import ProfileScreen, { UserProfileData } from '@/components/profile/ProfileScreen';
 import ItineraryScreen, { SavedItinerary } from '@/components/itinerary/ItineraryScreen';
 import DepartureLocationScreen from '@/components/itinerary/DepartureLocationScreen';
-import DestinationSelectionScreen from '@/components/itinerary/DestinationSelectionScreen';
-import ItinerarySummaryScreen from '@/components/itinerary/ItinerarySummaryScreen';
+import DestinationSelectionScreen, { DestinationOption } from '@/components/itinerary/DestinationSelectionScreen';
+import ItinerarySummaryScreen, { RouteWaypoint } from '@/components/itinerary/ItinerarySummaryScreen';
 import SavedPlanScreen from '@/components/itinerary/SavedPlanScreen';
 import ActiveTripScreen from '@/components/itinerary/ActiveTripScreen';
 import TripHistoryScreen from '@/components/history/TripHistoryScreen';
@@ -21,6 +21,8 @@ import Toast from '@/components/ui/Toast';
 import DestinationDetailModal, { DestinationDetailData } from '@/components/ui/DestinationDetailModal';
 import { getAuthToken, removeAuthToken, getUserTripHistoryKey } from '@/lib/auth';
 import { createItinerary, deleteItinerary, getWishlists } from '@/lib/api';
+import { getStoredUserLocation } from '@/lib/locationStorage';
+import { fetchRoadRoute } from '@/lib/routing';
 
 type HomeScreenState =
   | 'home'
@@ -321,9 +323,25 @@ function HomeContent() {
             setCurrentScreen('itinerary');
           }}
           onNavigateToRiwayat={navigateToRiwayat}
-          onCreateItinerary={() => {
-            setPreviousScreen('wishlist');
-            setCurrentScreen('departure-location');
+          onCreateItinerary={(selectedDestinations: DestinationOption[]) => {
+            if (selectedDestinations.length > 0) {
+              const storedLoc = getStoredUserLocation();
+              setSelectedOrigin(storedLoc.name || selectedOrigin);
+              setSelectedDepartureLoc({
+                name: storedLoc.name,
+                address: storedLoc.regency || storedLoc.name,
+                lat: storedLoc.lat,
+                lng: storedLoc.lng,
+                regency: storedLoc.regency,
+              });
+              setFormDestinations(selectedDestinations);
+              setActiveItinerary(null);
+              setPreviousScreen('wishlist');
+              setCurrentScreen('destination-selection');
+            } else {
+              setPreviousScreen('wishlist');
+              setCurrentScreen('departure-location');
+            }
           }}
           onItemClick={(item) =>
             setGlobalDetailDestination({
@@ -475,18 +493,49 @@ function HomeContent() {
             showToast('Rencana perjalanan berhasil dihapus', 'info');
             setCurrentScreen('itinerary');
           }}
-          onSaveTrip={async (customTitle) => {
-            if (!activeItinerary && formDestinations.length > 0) {
+          isAlreadySaved={Boolean(activeItinerary?.id)}
+          onSaveTrip={async (customTitle, savedWaypoints?: RouteWaypoint[]) => {
+            const orderedStops = savedWaypoints && savedWaypoints.length > 0 ? savedWaypoints : formDestinations;
+            if (!activeItinerary && orderedStops.length > 0) {
               try {
-                const destIds = formDestinations
+                const destIds = orderedStops
                   .map((d: any) => parseInt(d.id, 10))
                   .filter((id: number) => !isNaN(id));
+
+                let routeGeojson: any = null;
+                try {
+                  const originCoord: [number, number] = [homeOriginLat, homeOriginLng];
+                  const destCoords: [number, number][] = orderedStops
+                    .filter((d: any) => (d.latitude || d.lat) && (d.longitude || d.lng))
+                    .map((d: any) => [
+                      parseFloat(d.latitude || d.lat),
+                      parseFloat(d.longitude || d.lng),
+                    ]);
+
+                  if (destCoords.length > 0) {
+                    const roadRes = await fetchRoadRoute([originCoord, ...destCoords]);
+                    if (roadRes?.geojson?.coordinates?.length >= 2) {
+                      routeGeojson = {
+                        type: 'Feature',
+                        properties: {
+                          departure_name: homeOriginName,
+                          distance_km: roadRes.distanceKm,
+                          duration_minutes: roadRes.durationMinutes,
+                        },
+                        geometry: roadRes.geojson,
+                      };
+                    }
+                  }
+                } catch (routeErr) {
+                  console.warn('Failed calculating OSRM road route:', routeErr);
+                }
 
                 const created = await createItinerary({
                   title: customTitle || homePlanTitle,
                   departure_lat: homeOriginLat,
                   departure_lng: homeOriginLng,
                   departure_name: homeOriginName,
+                  route_geojson: routeGeojson,
                   destinations: destIds.length > 0 ? destIds : [1],
                 });
                 setActiveItinerary(created);

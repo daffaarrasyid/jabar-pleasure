@@ -1,12 +1,17 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Calendar, Navigation, Users, Trash2 } from 'lucide-react';
+import React, { useEffect, useState, useMemo } from 'react';
+import { ArrowLeft, Calendar, Navigation, Users, Trash2, Check } from 'lucide-react';
 import AppHeader from '@/components/layout/AppHeader';
 import BottomNav, { NavTabId } from '@/components/layout/BottomNav';
 import { getWishlists, deleteWishlist, ApiWishlist } from '@/lib/api';
 import { getCategoryMeta } from '@/lib/categoryMeta';
 import { DestinationDetailData } from '@/components/ui/DestinationDetailModal';
+import {
+  mapWishlistsToDestinationOptions,
+  saveWishlistItinerarySeed,
+} from '@/lib/wishlistSeed';
+import type { DestinationOption } from '@/components/itinerary/DestinationSelectionScreen';
 
 function EmptyWishlistVector() {
   return (
@@ -90,7 +95,7 @@ interface WishlistScreenProps {
   onNavigateToProfile?: () => void;
   onNavigateToRencana?: () => void;
   onNavigateToRiwayat?: () => void;
-  onCreateItinerary?: () => void;
+  onCreateItinerary?: (selectedDestinations: DestinationOption[]) => void;
   onItemClick?: (item: DestinationDetailData) => void;
   wishlistCount?: number;
   activeTab?: NavTabId;
@@ -114,6 +119,8 @@ export default function WishlistScreen({
 }: WishlistScreenProps) {
   const [wishlists, setWishlists] = useState<ApiWishlist[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  // Track deselected destination IDs so all wishlist items are selected by default
+  const [excludedIds, setExcludedIds] = useState<Set<number>>(new Set());
 
   // Fetch real wishlist data from database on mount (SWR)
   useEffect(() => {
@@ -195,6 +202,56 @@ export default function WishlistScreen({
 
   const totalCount = wishlists.length;
 
+  const selectedIdsSet = useMemo(() => {
+    const ids = new Set<number>();
+    wishlists.forEach((w) => {
+      if (w.destination && !excludedIds.has(w.destination.id)) {
+        ids.add(w.destination.id);
+      }
+    });
+    return ids;
+  }, [wishlists, excludedIds]);
+
+  const selectedCount = selectedIdsSet.size;
+  const isAllSelected = totalCount > 0 && selectedCount === totalCount;
+
+  const toggleItemSelection = (e: React.MouseEvent, destId: number) => {
+    e.stopPropagation();
+    setExcludedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(destId)) {
+        next.delete(destId);
+      } else {
+        next.add(destId);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectAll = () => {
+    if (isAllSelected) {
+      const allIds = new Set<number>();
+      wishlists.forEach((w) => {
+        if (w.destination) allIds.add(w.destination.id);
+      });
+      setExcludedIds(allIds);
+    } else {
+      setExcludedIds(new Set());
+    }
+  };
+
+  const handleBuildItineraryClick = () => {
+    const selectedOptions = mapWishlistsToDestinationOptions(wishlists, selectedIdsSet);
+    if (selectedOptions.length === 0) return;
+
+    saveWishlistItinerarySeed(selectedOptions);
+    if (onCreateItinerary) {
+      onCreateItinerary(selectedOptions);
+    } else {
+      onNavigateToRencana?.();
+    }
+  };
+
   return (
     <div className={`relative w-full h-full flex flex-col bg-[#F9FAFB] overflow-hidden ${className}`}>
       {/* 1. App Header */}
@@ -232,9 +289,20 @@ export default function WishlistScreen({
             <h2 className="font-semibold text-[15px] text-gray-900">
               Destinasi Tersimpan
             </h2>
-            <span className="font-semibold text-xs text-[#4941EC]">
-              {isLoading ? '...' : `${totalCount} item`}
-            </span>
+            <div className="flex items-center gap-2.5">
+              {!isLoading && totalCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleToggleSelectAll}
+                  className="text-[11px] font-semibold text-gray-600 hover:text-[#4941EC] cursor-pointer transition-colors"
+                >
+                  {isAllSelected ? 'Batal Pilih Semua' : 'Pilih Semua'}
+                </button>
+              )}
+              <span className="font-semibold text-xs text-[#4941EC]">
+                {isLoading ? '...' : `${totalCount} item`}
+              </span>
+            </div>
           </div>
 
           {/* SKELETON SCREEN SAAT DATA SEDANG DIMUAT */}
@@ -286,6 +354,7 @@ export default function WishlistScreen({
                 const CategoryIcon = meta.icon;
                 const distStr = dest.regency?.name || 'Jawa Barat';
                 const visitors = dest.check_ins_count ?? 0;
+                const isSelected = selectedIdsSet.has(dest.id);
 
                 return (
                   <div
@@ -302,7 +371,9 @@ export default function WishlistScreen({
                         visitCount: visitors,
                       })
                     }
-                    className="bg-white rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col group cursor-pointer hover:shadow-md transition-all active:scale-[0.98] relative"
+                    className={`bg-white rounded-2xl border shadow-[0_2px_10px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col group cursor-pointer hover:shadow-md transition-all active:scale-[0.98] relative ${
+                      isSelected ? 'border-[#4941EC] ring-1 ring-[#4941EC]/25' : 'border-gray-100'
+                    }`}
                   >
                     {/* Image */}
                     <div className="relative w-full h-[105px] bg-gray-100 overflow-hidden">
@@ -315,6 +386,21 @@ export default function WishlistScreen({
                         }}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
+
+                      {/* Selection Checkbox Button on top-left */}
+                      <button
+                        type="button"
+                        onClick={(e) => toggleItemSelection(e, dest.id)}
+                        aria-label={isSelected ? `Batalkan pilihan ${dest.name}` : `Pilih ${dest.name} ke itinerary`}
+                        aria-pressed={isSelected}
+                        className={`absolute top-2 left-2 w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer border ${
+                          isSelected
+                            ? 'bg-[#4941EC] text-white border-white shadow-sm'
+                            : 'bg-white/85 text-gray-400 border-gray-300 hover:border-[#4941EC]'
+                        }`}
+                      >
+                        <Check className={`w-3.5 h-3.5 stroke-[2.6] ${isSelected ? 'opacity-100' : 'opacity-30'}`} />
+                      </button>
 
                       {/* Remove Button on card */}
                       <button
@@ -391,15 +477,18 @@ export default function WishlistScreen({
             {/* Action Pills */}
             <div className="flex items-center gap-2 mt-3.5 flex-wrap">
               <span className="px-3 py-1 bg-white text-[#4941EC] font-bold text-[11px] rounded-full shadow-xs">
-                {totalCount} destinasi siap dipilih
+                {selectedCount > 0
+                  ? `${selectedCount} destinasi terpilih untuk itinerary`
+                  : 'Pilih minimal 1 destinasi di atas'}
               </span>
             </div>
 
             {/* Full-width Call to Action Button */}
             <button
               type="button"
-              onClick={onCreateItinerary || onNavigateToRencana}
-              className="w-full bg-white text-[#4941EC] hover:bg-gray-50 active:scale-[0.98] transition-all font-bold text-sm py-3 rounded-xl mt-4 text-center cursor-pointer shadow-md"
+              disabled={selectedCount === 0}
+              onClick={handleBuildItineraryClick}
+              className="w-full bg-white text-[#4941EC] hover:bg-gray-50 active:scale-[0.98] disabled:opacity-55 disabled:cursor-not-allowed transition-all font-bold text-sm py-3 rounded-xl mt-4 text-center cursor-pointer shadow-md"
             >
               Buat Itinerary Sekarang
             </button>

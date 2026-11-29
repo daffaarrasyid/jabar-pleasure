@@ -4,7 +4,7 @@ import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { MapContainer, TileLayer, Marker, Polyline, useMap } from 'react-leaflet';
 import L from '@/lib/leafletSetup';
 import 'leaflet/dist/leaflet.css';
-import { fetchRoadRoute } from '@/lib/routing';
+import { fetchRoadRoute, fetchOptimizedRoadRoute } from '@/lib/routing';
 import { Loader2 } from 'lucide-react';
 
 export interface MapWaypoint {
@@ -30,6 +30,8 @@ interface ItineraryRouteMapProps {
   };
   waypoints: MapWaypoint[];
   activeStopIndex?: number; // Index destinasi yang sedang aktif dituju. Segmen < activeStopIndex berwarna abu-abu.
+  autoOptimize?: boolean;
+  onWaypointsOptimized?: (orderedIds: string[], optimizedBy: string) => void;
   onRouteCalculated?: (totalDistanceKm: number, durationMinutes: number) => void;
   className?: string;
 }
@@ -75,6 +77,8 @@ export default function ItineraryRouteMap({
   origin,
   waypoints,
   activeStopIndex = -1, // default -1: semua segmen rute aktif (#4941EC)
+  autoOptimize = false,
+  onWaypointsOptimized,
   onRouteCalculated,
   className = '',
 }: ItineraryRouteMapProps) {
@@ -99,11 +103,13 @@ export default function ItineraryRouteMap({
   }, [waypoints]);
 
   const onRouteCalculatedRef = useRef(onRouteCalculated);
+  const onWaypointsOptimizedRef = useRef(onWaypointsOptimized);
   useEffect(() => {
     onRouteCalculatedRef.current = onRouteCalculated;
+    onWaypointsOptimizedRef.current = onWaypointsOptimized;
   });
 
-  // Fetch actual road network segments sequentially
+  // Fetch road network segments (with OSRM Trip / Nearest-Neighbor optimization when autoOptimize=true)
   useEffect(() => {
     let isCancelled = false;
 
@@ -112,12 +118,9 @@ export default function ItineraryRouteMap({
       if (isCancelled) return;
       setIsLoadingRoute(true);
 
-      const allPoints: [number, number][] = [
-        normalizedOrigin,
-        ...normalizedWaypoints.map((w) => w.coordinates),
-      ];
+      const stopPoints: [number, number][] = normalizedWaypoints.map((w) => w.coordinates);
 
-      if (allPoints.length < 2) {
+      if (stopPoints.length === 0) {
         if (!isCancelled) {
           setSegments([]);
           setIsLoadingRoute(false);
@@ -127,6 +130,22 @@ export default function ItineraryRouteMap({
       }
 
       try {
+        if (autoOptimize && stopPoints.length >= 2) {
+          const optimized = await fetchOptimizedRoadRoute(normalizedOrigin, stopPoints);
+          if (isCancelled) return;
+
+          const orderedIds = optimized.orderedIndices.map((idx) => normalizedWaypoints[idx].id);
+          const orderChanged = optimized.orderedIndices.some((origIdx, pos) => origIdx !== pos);
+          if (orderChanged) {
+            onWaypointsOptimizedRef.current?.(orderedIds, optimized.optimizedBy);
+          }
+
+          setSegments(optimized.segments);
+          onRouteCalculatedRef.current?.(optimized.distanceKm, optimized.durationMinutes);
+          return;
+        }
+
+        const allPoints: [number, number][] = [normalizedOrigin, ...stopPoints];
         const segmentPromises: Promise<RouteSegment>[] = [];
 
         for (let i = 0; i < allPoints.length - 1; i++) {
@@ -145,9 +164,10 @@ export default function ItineraryRouteMap({
 
         if (!isCancelled) {
           setSegments(calculatedSegments);
-          const totalKm = Math.round(
-            calculatedSegments.reduce((sum, seg) => sum + seg.distanceKm, 0) * 10
-          ) / 10;
+          const totalKm =
+            Math.round(
+              calculatedSegments.reduce((sum, seg) => sum + seg.distanceKm, 0) * 10
+            ) / 10;
           const totalMins = calculatedSegments.reduce((sum, seg) => sum + seg.durationMinutes, 0);
           onRouteCalculatedRef.current?.(totalKm, totalMins);
         }
@@ -165,7 +185,7 @@ export default function ItineraryRouteMap({
     return () => {
       isCancelled = true;
     };
-  }, [normalizedOrigin, normalizedWaypoints]);
+  }, [normalizedOrigin, normalizedWaypoints, autoOptimize]);
 
   // Points for map bounds calculation
   const allKeyPoints = useMemo<[number, number][]>(() => {

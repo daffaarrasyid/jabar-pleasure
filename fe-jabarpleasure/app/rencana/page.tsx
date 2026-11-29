@@ -6,14 +6,16 @@ import MobileShell from '@/components/layout/MobileShell';
 import ItineraryScreen, { ActiveTripData } from '@/components/itinerary/ItineraryScreen';
 import DepartureLocationScreen from '@/components/itinerary/DepartureLocationScreen';
 import DestinationSelectionScreen from '@/components/itinerary/DestinationSelectionScreen';
-import ItinerarySummaryScreen from '@/components/itinerary/ItinerarySummaryScreen';
+import ItinerarySummaryScreen, { RouteWaypoint } from '@/components/itinerary/ItinerarySummaryScreen';
 import SavedPlanScreen from '@/components/itinerary/SavedPlanScreen';
 import ActiveTripScreen from '@/components/itinerary/ActiveTripScreen';
 import { TripItem } from '@/components/history/historyData';
 import Toast from '@/components/ui/Toast';
 import { createItinerary, deleteItinerary, completeItinerary } from '@/lib/api';
-import { fetchRoadRoute } from '@/lib/routing';
+import { fetchOptimizedRoadRoute } from '@/lib/routing';
 import { getAuthToken, removeAuthToken, getUserTripHistoryKey, getUserActiveTripKey } from '@/lib/auth';
+import { consumeWishlistItinerarySeed } from '@/lib/wishlistSeed';
+import { getStoredUserLocation } from '@/lib/locationStorage';
 
 export default function RencanaPage() {
   const router = useRouter();
@@ -100,9 +102,9 @@ export default function RencanaPage() {
   });
   const [formDestinations, setFormDestinations] = useState<any[]>([]);
 
-  // Deteksi draft rencana perjalanan dari halaman Map (jika diarahkan dari Maps)
+  // Deteksi draft rencana perjalanan dari halaman Map atau seed destinasi dari Wishlist
   useEffect(() => {
-    const loadDraft = async () => {
+    const loadDraftOrWishlistSeed = async () => {
       if (typeof window === 'undefined') return;
       try {
         const draftRaw = sessionStorage.getItem('jabarpleasure_draft_itinerary');
@@ -118,15 +120,31 @@ export default function RencanaPage() {
           if (draft.title) {
             setDraftTitle(draft.title);
           }
-          // Pastikan belum tersimpan ke database sampai user mengklik 'Simpan perjalanan'
           setActiveItinerary(null);
           setCurrentScreen('itinerary-summary');
+          return;
+        }
+
+        const wishlistSeed = consumeWishlistItinerarySeed();
+        if (wishlistSeed && wishlistSeed.length > 0) {
+          const storedLoc = getStoredUserLocation();
+          setFormDeparture({
+            name: storedLoc.name,
+            address: storedLoc.regency || storedLoc.name,
+            lat: storedLoc.lat,
+            lng: storedLoc.lng,
+            regency: storedLoc.regency,
+            isGps: storedLoc.mode === 'gps',
+          });
+          setFormDestinations(wishlistSeed);
+          setActiveItinerary(null);
+          setCurrentScreen('destination-selection');
         }
       } catch (err) {
-        console.warn('Error reading draft itinerary from storage:', err);
+        console.warn('Error reading draft/wishlist itinerary from storage:', err);
       }
     };
-    loadDraft();
+    loadDraftOrWishlistSeed();
   }, []);
 
   const showToast = (message: string, type: 'success' | 'info' | 'error' = 'info') => {
@@ -283,6 +301,7 @@ export default function RencanaPage() {
           originLng={summaryOriginLng}
           planTitle={summaryTitle}
           waypoints={summaryWaypoints}
+          isAlreadySaved={Boolean(activeItinerary?.id)}
           onBack={() => setCurrentScreen(activeItinerary ? 'itinerary' : 'destination-selection')}
           onEditDestinations={() => setCurrentScreen('destination-selection')}
           onDeleteTrip={async () => {
@@ -299,18 +318,19 @@ export default function RencanaPage() {
             showToast('Rencana perjalanan berhasil dihapus', 'info');
             setCurrentScreen('itinerary');
           }}
-          onSaveTrip={async (customTitle) => {
-            if (!activeItinerary && formDestinations.length > 0) {
+          onSaveTrip={async (customTitle, savedWaypoints?: RouteWaypoint[]) => {
+            const orderedStops = savedWaypoints && savedWaypoints.length > 0 ? savedWaypoints : formDestinations;
+            if (!activeItinerary && orderedStops.length > 0) {
               try {
-                const destIds = formDestinations
+                const destIds = orderedStops
                   .map((d: any) => parseInt(d.id, 10))
                   .filter((id: number) => !isNaN(id));
 
-                // Pre-calculate real OSRM road route geometry so backend stores exact road network
+                // Pre-calculate real OSRM road route geometry in optimized stop order
                 let routeGeojson: any = null;
                 try {
                   const originCoord: [number, number] = [formDeparture.lat || -6.595, formDeparture.lng || 106.7972];
-                  const destCoords: [number, number][] = formDestinations
+                  const destCoords: [number, number][] = orderedStops
                     .filter((d: any) => (d.latitude || d.lat) && (d.longitude || d.lng))
                     .map((d: any) => [
                       parseFloat(d.latitude || d.lat),
@@ -318,8 +338,8 @@ export default function RencanaPage() {
                     ]);
 
                   if (destCoords.length > 0) {
-                    const roadRes = await fetchRoadRoute([originCoord, ...destCoords]);
-                    if (roadRes?.geojson?.coordinates?.length >= 2) {
+                    const roadRes = await fetchOptimizedRoadRoute(originCoord, destCoords);
+                    if ((roadRes?.geojson?.coordinates?.length ?? 0) >= 2) {
                       routeGeojson = {
                         type: 'Feature',
                         properties: {
@@ -351,10 +371,14 @@ export default function RencanaPage() {
             showToast('Rencana perjalanan berhasil disimpan!', 'success');
             setCurrentScreen('saved-plan');
           }}
-          onStartTrip={() => {
+          onStartTrip={(activeWaypoints?: RouteWaypoint[]) => {
             const now = new Date();
             const timeStr = `${now.getHours().toString().padStart(2, '0')}.${now.getMinutes().toString().padStart(2, '0')} WIB`;
             setTripStartTime(timeStr);
+            const finalWaypoints =
+              activeWaypoints && activeWaypoints.length > 0
+                ? activeWaypoints
+                : summaryWaypoints || [];
             const newActive: ActiveTripData = {
               itineraryId: activeItinerary?.id,
               title: summaryTitle,
@@ -362,7 +386,7 @@ export default function RencanaPage() {
               originLat: summaryOriginLat,
               originLng: summaryOriginLng,
               startTime: timeStr,
-              waypoints: summaryWaypoints || [],
+              waypoints: finalWaypoints,
               currentStopIndex: 0,
               status: 'in_progress',
             };

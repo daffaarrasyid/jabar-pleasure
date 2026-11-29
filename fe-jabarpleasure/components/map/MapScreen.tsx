@@ -10,7 +10,7 @@ import MapExplorationFilter from '@/components/map/MapExplorationFilter';
 import NearbyResultsSheet, { NearbyDestination } from '@/components/map/NearbyResultsSheet';
 import { MarkerData } from '@/components/map/WebGisMap';
 import { getNearbyDestinations, searchDestinations, ApiDestination, createItinerary, ApiItinerary } from '@/lib/api';
-import { fetchRoadRoute } from '@/lib/routing';
+import { fetchRoadRoute, fetchOptimizedRoadRoute } from '@/lib/routing';
 import { getStoredUserLocation, setStoredUserLocation } from '@/lib/locationStorage';
 
 // Dynamic import with SSR disabled for Leaflet WebGIS Map
@@ -622,7 +622,16 @@ export default function MapScreen({
 
     if (waypoints.length >= 2) {
       let isCancelled = false;
-      fetchRoadRoute(waypoints)
+      const routePromise =
+        waypoints.length >= 3
+          ? fetchOptimizedRoadRoute(waypoints[0], waypoints.slice(1)).then((res) => ({
+              coordinates: res.coordinates,
+              geojson: res.geojson,
+              distanceKm: res.distanceKm,
+            }))
+          : fetchRoadRoute(waypoints);
+
+      routePromise
         .then((result) => {
           if (!isCancelled) {
             setRoadRouteCoords(result.coordinates);

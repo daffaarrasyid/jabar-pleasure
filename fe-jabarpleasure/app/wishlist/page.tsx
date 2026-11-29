@@ -7,6 +7,7 @@ import WishlistScreen from '@/components/wishlist/WishlistScreen';
 import DestinationDetailModal, { DestinationDetailData } from '@/components/ui/DestinationDetailModal';
 import Toast from '@/components/ui/Toast';
 import { getAuthToken, removeAuthToken } from '@/lib/auth';
+import { saveWishlistItinerarySeed } from '@/lib/wishlistSeed';
 
 export default function WishlistPage() {
   const router = useRouter();
@@ -45,7 +46,10 @@ export default function WishlistPage() {
         onNavigateToProfile={() => router.push('/profile')}
         onNavigateToRencana={() => router.push('/rencana')}
         onNavigateToRiwayat={() => router.push('/riwayat')}
-        onCreateItinerary={() => router.push('/rencana')}
+        onCreateItinerary={(selectedDestinations) => {
+          saveWishlistItinerarySeed(selectedDestinations);
+          router.push('/rencana?from=wishlist');
+        }}
         onWishlistClick={() => showToast('Anda sedang berada di halaman Wishlist', 'info')}
         onItemClick={(item) => setSelectedDestinationForDetail(item)}
       />

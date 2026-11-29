@@ -9,7 +9,7 @@ import ProfileScreen from '@/components/profile/ProfileScreen';
 import ItineraryScreen from '@/components/itinerary/ItineraryScreen';
 import DepartureLocationScreen from '@/components/itinerary/DepartureLocationScreen';
 import DestinationSelectionScreen from '@/components/itinerary/DestinationSelectionScreen';
-import ItinerarySummaryScreen from '@/components/itinerary/ItinerarySummaryScreen';
+import ItinerarySummaryScreen, { RouteWaypoint } from '@/components/itinerary/ItinerarySummaryScreen';
 import SavedPlanScreen from '@/components/itinerary/SavedPlanScreen';
 import ActiveTripScreen from '@/components/itinerary/ActiveTripScreen';
 import TripHistoryScreen from '@/components/history/TripHistoryScreen';
@@ -21,6 +21,8 @@ import Toast from '@/components/ui/Toast';
 import DestinationDetailModal, { DestinationDetailData } from '@/components/ui/DestinationDetailModal';
 import { createItinerary, deleteItinerary } from '@/lib/api';
 import { getAuthToken, removeAuthToken, getUserTripHistoryKey } from '@/lib/auth';
+import { getStoredUserLocation } from '@/lib/locationStorage';
+import { fetchRoadRoute } from '@/lib/routing';
 
 export default function MapPage() {
   const router = useRouter();
@@ -249,7 +251,24 @@ export default function MapPage() {
           onNavigateToProfile={() => setCurrentScreen('profile')}
           onNavigateToRencana={() => setCurrentScreen('itinerary')}
           onNavigateToRiwayat={() => setCurrentScreen('trip-history')}
-          onCreateItinerary={() => setCurrentScreen('departure-location')}
+          onCreateItinerary={(selectedDestinations) => {
+            if (selectedDestinations.length > 0) {
+              const storedLoc = getStoredUserLocation();
+              setFormDeparture({
+                name: storedLoc.name,
+                address: storedLoc.regency || storedLoc.name,
+                lat: storedLoc.lat,
+                lng: storedLoc.lng,
+                regency: storedLoc.regency,
+                isGps: storedLoc.mode === 'gps',
+              });
+              setFormDestinations(selectedDestinations);
+              setActiveItinerary(null);
+              setCurrentScreen('destination-selection');
+            } else {
+              setCurrentScreen('departure-location');
+            }
+          }}
           onItemClick={(item) => setDetailDestination(item)}
           wishlistCount={favoritCount}
           activeTab="peta"
@@ -348,18 +367,49 @@ export default function MapPage() {
             showToast('Rencana perjalanan berhasil dihapus', 'info');
             setCurrentScreen('itinerary');
           }}
-          onSaveTrip={async (customTitle) => {
-            if (!activeItinerary && formDestinations.length > 0) {
+          isAlreadySaved={Boolean(activeItinerary?.id)}
+          onSaveTrip={async (customTitle, savedWaypoints?: RouteWaypoint[]) => {
+            const orderedStops = savedWaypoints && savedWaypoints.length > 0 ? savedWaypoints : formDestinations;
+            if (!activeItinerary && orderedStops.length > 0) {
               try {
-                const destIds = formDestinations
+                const destIds = orderedStops
                   .map((d: any) => parseInt(d.id, 10))
                   .filter((id: number) => !isNaN(id));
+
+                let routeGeojson: any = null;
+                try {
+                  const originCoord: [number, number] = [formDeparture.lat || -6.595, formDeparture.lng || 106.7972];
+                  const destCoords: [number, number][] = orderedStops
+                    .filter((d: any) => (d.latitude || d.lat) && (d.longitude || d.lng))
+                    .map((d: any) => [
+                      parseFloat(d.latitude || d.lat),
+                      parseFloat(d.longitude || d.lng),
+                    ]);
+
+                  if (destCoords.length > 0) {
+                    const roadRes = await fetchRoadRoute([originCoord, ...destCoords]);
+                    if (roadRes?.geojson?.coordinates?.length >= 2) {
+                      routeGeojson = {
+                        type: 'Feature',
+                        properties: {
+                          departure_name: formDeparture.name || 'Titik Keberangkatan',
+                          distance_km: roadRes.distanceKm,
+                          duration_minutes: roadRes.durationMinutes,
+                        },
+                        geometry: roadRes.geojson,
+                      };
+                    }
+                  }
+                } catch (routeErr) {
+                  console.warn('Failed calculating OSRM road route:', routeErr);
+                }
 
                 const created = await createItinerary({
                   title: customTitle || summaryTitle,
                   departure_lat: formDeparture.lat || -6.595,
                   departure_lng: formDeparture.lng || 106.7972,
                   departure_name: formDeparture.name,
+                  route_geojson: routeGeojson,
                   destinations: destIds.length > 0 ? destIds : [1],
                 });
                 setActiveItinerary(created);

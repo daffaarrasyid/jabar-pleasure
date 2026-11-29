@@ -682,9 +682,10 @@ export default function DestinationSelectionScreen({
                       {/* Destination Thumbnail */}
                       <div className="relative w-11 h-11 rounded-xl overflow-hidden bg-gray-100 shrink-0">
                         <Image
-                          src={dest.image}
+                          src={dest.image || '/tugu-kujang.jpg'}
                           alt={dest.name}
                           fill
+                          unoptimized
                           className="object-cover"
                           sizes="44px"
                         />
@@ -696,7 +697,9 @@ export default function DestinationSelectionScreen({
                           {idx + 1}. {dest.name}
                         </h4>
                         <p className="text-[11px] text-gray-500 mt-0.5 truncate">
-                          Dari {originName} · {dest.distanceKm} km
+                          {dest.distanceKm > 0
+                            ? `Dari ${originName} · ${dest.distanceKm} km`
+                            : dest.popularityTag || dest.category}
                         </p>
                       </div>
                     </div>
@@ -794,9 +797,10 @@ export default function DestinationSelectionScreen({
                         <div className="flex items-start gap-3 min-w-0">
                           <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-gray-100 shrink-0">
                             <Image
-                              src={dest.image}
+                              src={dest.image || '/tugu-kujang.jpg'}
                               alt={dest.name}
                               fill
+                              unoptimized
                               className="object-cover"
                               sizes="64px"
                             />
@@ -878,9 +882,10 @@ export default function DestinationSelectionScreen({
                             <div className="flex items-start gap-3 min-w-0">
                               <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-gray-100 shrink-0">
                                 <Image
-                                  src={dest.image}
+                                  src={dest.image || '/tugu-kujang.jpg'}
                                   alt={dest.name}
                                   fill
+                                  unoptimized
                                   className="object-cover"
                                   sizes="64px"
                                 />
@@ -1041,9 +1046,10 @@ export default function DestinationSelectionScreen({
                         {/* Thumbnail photo */}
                         <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-gray-100 shrink-0">
                           <Image
-                            src={dest.image}
+                            src={dest.image || '/tugu-kujang.jpg'}
                             alt={dest.name}
                             fill
+                            unoptimized
                             className="object-cover"
                             sizes="64px"
                           />

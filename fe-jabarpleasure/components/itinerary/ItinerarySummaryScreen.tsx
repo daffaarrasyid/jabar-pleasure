@@ -7,6 +7,7 @@ import {
   Pencil,
   Check,
   AlertTriangle,
+  Sparkles,
 } from 'lucide-react';
 import AppHeader from '@/components/layout/AppHeader';
 import BottomNav, { NavTabId } from '@/components/layout/BottomNav';
@@ -44,7 +45,7 @@ interface ItinerarySummaryScreenProps {
   onEditDestinations?: () => void;
   onDeleteTrip?: () => void;
   onSaveTrip?: (title: string, waypoints: RouteWaypoint[], totalKm?: number) => void;
-  onStartTrip?: () => void;
+  onStartTrip?: (waypoints?: RouteWaypoint[]) => void;
   onNotificationClick?: () => void;
   onWishlistClick?: () => void;
   onNavigateToHome?: () => void;
@@ -123,9 +124,43 @@ export default function ItinerarySummaryScreen({
     }
   }
   const [totalKm, setTotalKm] = useState<number>(3.1);
+  const [isRouteOptimized, setIsRouteOptimized] = useState<boolean>(false);
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [showSaveModal, setShowSaveModal] = useState<boolean>(false);
   const [showStartModal, setShowStartModal] = useState<boolean>(false);
+
+  const handleWaypointsOptimized = (orderedIds: string[]) => {
+    setRouteList((prev) => {
+      const byId = new Map(prev.map((w) => [w.id, w]));
+      const reordered: RouteWaypoint[] = [];
+      orderedIds.forEach((id, idx) => {
+        const item = byId.get(id);
+        if (item) {
+          reordered.push({
+            ...item,
+            orderNumber: idx + 1,
+            role:
+              idx === 0
+                ? 'Destinasi pertama'
+                : idx === 1
+                ? 'Destinasi kedua'
+                : `Destinasi ke-${idx + 1}`,
+          });
+        }
+      });
+      // Preserve any unmapped items safely at end
+      prev.forEach((item) => {
+        if (!orderedIds.includes(item.id)) {
+          reordered.push({
+            ...item,
+            orderNumber: reordered.length + 1,
+          });
+        }
+      });
+      return reordered;
+    });
+    setIsRouteOptimized(true);
+  };
 
   const handleTabChange = (tab: NavTabId) => {
     if (tab === 'beranda') {
@@ -246,6 +281,8 @@ export default function ItinerarySummaryScreen({
               lng: originLng,
             }}
             waypoints={routeList}
+            autoOptimize={!isAlreadySaved}
+            onWaypointsOptimized={handleWaypointsOptimized}
             onRouteCalculated={(dist) => {
               if (dist > 0) setTotalKm(dist);
             }}
@@ -254,10 +291,18 @@ export default function ItinerarySummaryScreen({
 
         {/* Rute Perjalanan Card */}
         <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-[0_2px_8px_rgba(0,0,0,0.02)] mb-3.5">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-gray-900">
-              Rute perjalanan
-            </h3>
+          <div className="flex items-center justify-between mb-3 gap-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-bold text-gray-900">
+                Rute perjalanan
+              </h3>
+              {isRouteOptimized && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
+                  <Sparkles className="w-3 h-3" />
+                  Rute Optimal
+                </span>
+              )}
+            </div>
             <span className="text-[11px] text-gray-400 font-medium">
               {routeList.length} destinasi
             </span>
@@ -436,7 +481,7 @@ export default function ItinerarySummaryScreen({
                 type="button"
                 onClick={() => {
                   setShowStartModal(false);
-                  onStartTrip?.();
+                  onStartTrip?.(routeList);
                 }}
                 className="py-2.5 px-3 rounded-xl bg-[#4941EC] hover:bg-[#3D35D9] text-white font-semibold text-xs transition-colors cursor-pointer shadow-xs"
               >
