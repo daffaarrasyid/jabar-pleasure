@@ -24,6 +24,7 @@ import { getAuthToken, removeAuthToken, getUserTripHistoryKey } from '@/lib/auth
 import { getStoredUserLocation } from '@/lib/locationStorage';
 import { fetchRoadRoute } from '@/lib/routing';
 import {
+  MAX_ITINERARY_DESTINATIONS,
   mapItineraryItemsToDestinationOptions,
   mapWaypointsToDestinationOptions,
 } from '@/lib/wishlistSeed';
@@ -362,7 +363,7 @@ export default function MapPage() {
           onNavigateToRiwayat={() => setCurrentScreen('trip-history')}
           onWishlistClick={() => setCurrentScreen('wishlist')}
           onFinishSelection={(selected) => {
-            setFormDestinations(selected);
+            setFormDestinations(selected.slice(0, MAX_ITINERARY_DESTINATIONS));
             setActiveItinerary(null);
             setCurrentScreen('itinerary-summary');
           }}

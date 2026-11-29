@@ -24,6 +24,7 @@ import { createItinerary, updateItinerary, deleteItinerary, completeItinerary, g
 import { getStoredUserLocation } from '@/lib/locationStorage';
 import { fetchRoadRoute } from '@/lib/routing';
 import {
+  MAX_ITINERARY_DESTINATIONS,
   mapItineraryItemsToDestinationOptions,
   mapWaypointsToDestinationOptions,
 } from '@/lib/wishlistSeed';
@@ -494,7 +495,7 @@ function HomeContent() {
             setCurrentScreen('wishlist');
           }}
           onFinishSelection={(selected) => {
-            setFormDestinations(selected);
+            setFormDestinations(selected.slice(0, MAX_ITINERARY_DESTINATIONS));
             setActiveItinerary(null);
             setPreviousScreen('destination-selection');
             setCurrentScreen('itinerary-summary');

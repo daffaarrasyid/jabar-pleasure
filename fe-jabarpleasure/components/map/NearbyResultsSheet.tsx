@@ -19,6 +19,8 @@ export interface NearbyDestination {
 interface NearbyResultsSheetProps {
   destinations?: NearbyDestination[];
   selectedIds?: string[];
+  maxSelection?: number;
+  limitNotice?: string | null;
   onToggleSelect?: (id: string) => void;
   onItemClick?: (dest: NearbyDestination) => void;
   onSaveDestinations?: (selectedDestinations: NearbyDestination[]) => void;
@@ -39,6 +41,8 @@ function SignpostIcon({ className = 'w-5 h-5' }: { className?: string }) {
 export default function NearbyResultsSheet({
   destinations = [],
   selectedIds = [],
+  maxSelection = 5,
+  limitNotice = null,
   onToggleSelect,
   onItemClick,
   onSaveDestinations,
@@ -50,20 +54,25 @@ export default function NearbyResultsSheet({
   const [isMinimized, setIsMinimized] = useState<boolean>(defaultMinimized);
   const [touchStartY, setTouchStartY] = useState<number | null>(null);
 
+  const activeSelected = onToggleSelect ? selectedIds : internalSelected;
+  const isMaxReached = activeSelected.length >= maxSelection;
+
   const handleToggle = (id: string) => {
     if (onToggleSelect) {
       onToggleSelect(id);
     } else {
-      setInternalSelected((prev) =>
-        prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-      );
+      setInternalSelected((prev) => {
+        if (prev.includes(id)) return prev.filter((item) => item !== id);
+        if (prev.length >= maxSelection) return prev;
+        return [...prev, id];
+      });
     }
   };
 
-  const activeSelected = onToggleSelect ? selectedIds : internalSelected;
-
   const handleSave = () => {
-    const toSave = destinations.filter((d) => activeSelected.includes(d.id));
+    const toSave = destinations
+      .filter((d) => activeSelected.includes(d.id))
+      .slice(0, maxSelection);
     if (toSave.length === 0) return;
     onSaveDestinations?.(toSave);
   };
@@ -130,6 +139,17 @@ export default function NearbyResultsSheet({
           <span className="bg-[#D1FAE5] text-[#059669] text-[11px] font-semibold px-2 py-0.5 rounded-md">
             {isLoading ? 'Memuat...' : `${destinations.length} ditemukan`}
           </span>
+          {activeSelected.length > 0 && (
+            <span
+              className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                isMaxReached
+                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                  : 'bg-[#EEF0FF] text-[#4941EC]'
+              }`}
+            >
+              {activeSelected.length}/{maxSelection} dipilih
+            </span>
+          )}
         </div>
 
         {/* Toggle Minimize / Expand Indicator */}
@@ -181,9 +201,15 @@ export default function NearbyResultsSheet({
         {/* Destination Items List (scrollable) */}
         {!isLoading && destinations.length > 0 && (
           <>
+            {(isMaxReached || limitNotice) && (
+              <div className="mb-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+                {limitNotice || `Batas maksimal ${maxSelection} destinasi tercapai. Hapus salah satu jika ingin mengganti.`}
+              </div>
+            )}
             <div className="flex flex-col gap-2.5 max-h-[290px] overflow-y-auto no-scrollbar pr-0.5 mb-3 pt-1">
               {destinations.map((dest) => {
                 const isSelected = activeSelected.includes(dest.id);
+                const isDisabledAdd = isMaxReached && !isSelected;
 
                 return (
                   <div
@@ -233,18 +259,22 @@ export default function NearbyResultsSheet({
                     {/* Signpost Bookmark Action Button */}
                     <button
                       type="button"
+                      disabled={isDisabledAdd}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleToggle(dest.id);
                       }}
                       aria-label={`Pilih ${dest.name}`}
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-all active:scale-95 cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#60CE9F] text-white shadow-xs'
-                          : 'bg-[#D1FAE5] text-white/90 hover:bg-[#60CE9F]'
+                      title={isDisabledAdd ? `Maksimal ${maxSelection} destinasi` : `Pilih ${dest.name}`}
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-all ${
+                        isDisabledAdd
+                          ? 'bg-gray-200 text-gray-400 cursor-not-allowed opacity-70'
+                          : isSelected
+                          ? 'bg-[#60CE9F] text-white shadow-xs active:scale-95 cursor-pointer'
+                          : 'bg-[#D1FAE5] text-white/90 hover:bg-[#60CE9F] active:scale-95 cursor-pointer'
                       }`}
                     >
-                      <SignpostIcon className="w-5 h-5 text-white" />
+                      <SignpostIcon className={`w-5 h-5 ${isDisabledAdd ? 'text-gray-400' : 'text-white'}`} />
                     </button>
                   </div>
                 );

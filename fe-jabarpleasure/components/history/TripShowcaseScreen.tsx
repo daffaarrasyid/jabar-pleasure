@@ -334,6 +334,13 @@ export default function TripShowcaseScreen({
           <button
             type="button"
             onClick={() => {
+              if (typeof window !== 'undefined') {
+                try {
+                  sessionStorage.setItem('jp_active_timelapse_trip', JSON.stringify(trip));
+                } catch {
+                  // ignore
+                }
+              }
               router.push(`/history/${trip.id || 'latest'}/timelapse`);
             }}
             className="w-full min-h-[48px] py-3.5 px-4 bg-[#4941EC] hover:bg-[#3D35D9] active:scale-[0.99] text-white font-semibold text-xs sm:text-sm rounded-xl flex items-center justify-center gap-2 shadow-md shadow-[#4941EC]/25 transition-all cursor-pointer"

@@ -109,6 +109,7 @@ export default function MapScreen({
   const [destinations, setDestinations] = useState<NearbyDestination[]>([]);
   const [, setRawDestinations] = useState<ApiDestination[]>([]);
   const [selectedDestIds, setSelectedDestIds] = useState<string[]>([]);
+  const [selectionLimitNotice, setSelectionLimitNotice] = useState<string | null>(null);
   const [activeDestinationId, setActiveDestinationId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [localFavoritCount, setLocalFavoritCount] = useState<number>(favoritBadgeCount);
@@ -565,14 +566,17 @@ export default function MapScreen({
 
   // Handler Toggle Selection Bookmark (maksimal 5 destinasi)
   const handleToggleDestination = (id: string) => {
+    if (!selectedDestIds.includes(id) && selectedDestIds.length >= MAX_ITINERARY_DESTINATIONS) {
+      setSelectionLimitNotice(`Maksimal ${MAX_ITINERARY_DESTINATIONS} destinasi per rencana perjalanan.`);
+      return;
+    }
+
+    setSelectionLimitNotice(null);
     setSelectedDestIds((prev) => {
       if (prev.includes(id)) {
         return prev.filter((item) => item !== id);
       }
       if (prev.length >= MAX_ITINERARY_DESTINATIONS) {
-        if (typeof window !== 'undefined') {
-          window.alert(`Maksimal ${MAX_ITINERARY_DESTINATIONS} destinasi per rencana perjalanan.`);
-        }
         return prev;
       }
       return [...prev, id];
@@ -798,6 +802,8 @@ export default function MapScreen({
         <NearbyResultsSheet
           destinations={destinations}
           selectedIds={selectedDestIds}
+          maxSelection={MAX_ITINERARY_DESTINATIONS}
+          limitNotice={selectionLimitNotice}
           isLoading={isLoading}
           onToggleSelect={handleToggleDestination}
           onItemClick={handleDestinationCardClick}

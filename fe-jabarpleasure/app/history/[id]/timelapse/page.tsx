@@ -3,7 +3,14 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
-import { getTripTimelapse, searchDestinations, TimelapseData, TimelapseStop } from '@/lib/api';
+import {
+  ApiDestination,
+  fetchApi,
+  getTripTimelapse,
+  searchDestinations,
+  TimelapseData,
+  TimelapseStop,
+} from '@/lib/api';
 import { getUserTripHistoryKey } from '@/lib/auth';
 import { fetchRoadRoute } from '@/lib/routing';
 import type { TripItem } from '@/components/history/historyData';
@@ -41,8 +48,40 @@ const DEFAULT_JABAR_BOUNDARY: TimelapseData['boundary_geojson'] = {
   },
 };
 
+function toCoord(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const num = Number(val);
+    if (Number.isFinite(num)) return num;
+  }
+  return null;
+}
+
 function findLocalHistoryTrip(tripId: string): TripItem | null {
   if (typeof window === 'undefined' || !tripId) return null;
+  const cleanId = tripId.replace(/^trip-/, '');
+
+  // 1. Check session handoff set by TripDetailScreen / TripShowcaseScreen
+  try {
+    const sessionRaw = sessionStorage.getItem('jp_active_timelapse_trip');
+    if (sessionRaw) {
+      const sessionTrip = JSON.parse(sessionRaw) as TripItem;
+      const sessionCleanId = String(sessionTrip?.id || '').replace(/^trip-/, '');
+      if (
+        sessionTrip &&
+        (tripId === 'latest' ||
+          sessionTrip.id === tripId ||
+          sessionTrip.id === `trip-${cleanId}` ||
+          sessionCleanId === cleanId)
+      ) {
+        return sessionTrip;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 2. Check user-scoped localStorage trip history
   try {
     const raw = localStorage.getItem(getUserTripHistoryKey());
     if (!raw) return null;
@@ -51,7 +90,6 @@ function findLocalHistoryTrip(tripId: string): TripItem | null {
     if (tripId === 'latest') {
       return (parsed[0] as TripItem) || null;
     }
-    const cleanId = tripId.replace(/^trip-/, '');
     return (
       parsed.find(
         (t: TripItem) =>
@@ -65,45 +103,60 @@ function findLocalHistoryTrip(tripId: string): TripItem | null {
   }
 }
 
+async function resolveDestinationCoordinates(
+  destId: string,
+  destName: string
+): Promise<{ lat: number; lng: number } | null> {
+  const numericId = Number(destId);
+  if (Number.isInteger(numericId) && numericId > 0 && numericId < 10000000) {
+    try {
+      const res = await fetchApi<ApiDestination>(`/destinations/${numericId}`);
+      const dLat = toCoord(res?.data?.latitude);
+      const dLng = toCoord(res?.data?.longitude);
+      if (dLat !== null && dLng !== null) {
+        return { lat: dLat, lng: dLng };
+      }
+    } catch {
+      // fall through to keyword search
+    }
+  }
+
+  try {
+    const cleanName = destName.split('(')[0].trim() || destName;
+    const matches = await searchDestinations(cleanName, { limit: 5 });
+    const exact =
+      matches.find((m) => String(m.id) === String(destId)) ||
+      matches.find((m) => m.name.toLowerCase() === destName.toLowerCase()) ||
+      matches[0];
+    const mLat = toCoord(exact?.latitude);
+    const mLng = toCoord(exact?.longitude);
+    if (mLat !== null && mLng !== null) {
+      return { lat: mLat, lng: mLng };
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
 async function buildTimelapseFromLocalTrip(trip: TripItem): Promise<TimelapseData | null> {
   if (!trip.destinations || trip.destinations.length === 0) return null;
 
-  const originLat = trip.originLat ?? -6.595;
-  const originLng = trip.originLng ?? 106.7972;
-  const originName = trip.originName || trip.location || 'Titik Keberangkatan';
-
-  const startStop: TimelapseStop = {
-    id: 'start-point',
-    name: originName,
-    category: 'Titik Keberangkatan',
-    coordinates: [originLng, originLat],
-    is_start_point: true,
-    media: [],
-  };
-
   const destStops: TimelapseStop[] = [];
   for (const dest of trip.destinations) {
-    let lat = dest.lat;
-    let lng = dest.lng;
+    let lat = toCoord(dest.lat);
+    let lng = toCoord(dest.lng);
 
-    // Resolve coordinates via search API if missing on legacy locally-cached items
-    if (typeof lat !== 'number' || typeof lng !== 'number') {
-      try {
-        const matches = await searchDestinations(dest.name, { limit: 5 });
-        const exact =
-          matches.find((m) => String(m.id) === String(dest.id)) ||
-          matches.find((m) => m.name.toLowerCase() === dest.name.toLowerCase()) ||
-          matches[0];
-        if (exact && exact.latitude != null && exact.longitude != null) {
-          lat = Number(exact.latitude);
-          lng = Number(exact.longitude);
-        }
-      } catch {
-        // ignore lookup failure
+    if (lat === null || lng === null) {
+      const resolved = await resolveDestinationCoordinates(String(dest.id), dest.name);
+      if (resolved) {
+        lat = resolved.lat;
+        lng = resolved.lng;
       }
     }
 
-    if (typeof lat !== 'number' || typeof lng !== 'number') continue;
+    if (lat === null || lng === null) continue;
 
     destStops.push({
       id: String(dest.id),
@@ -121,6 +174,20 @@ async function buildTimelapseFromLocalTrip(trip: TripItem): Promise<TimelapseDat
   }
 
   if (destStops.length === 0) return null;
+
+  const firstDestCoord = destStops[0].coordinates;
+  const originLat = toCoord(trip.originLat) ?? Number((firstDestCoord[1] - 0.015).toFixed(5));
+  const originLng = toCoord(trip.originLng) ?? Number((firstDestCoord[0] - 0.015).toFixed(5));
+  const originName = trip.originName || trip.location || 'Titik Keberangkatan';
+
+  const startStop: TimelapseStop = {
+    id: 'start-point',
+    name: originName,
+    category: 'Titik Keberangkatan',
+    coordinates: [originLng, originLat],
+    is_start_point: true,
+    media: [],
+  };
 
   const stops = [startStop, ...destStops];
   return {
@@ -157,15 +224,19 @@ function alignBackendStopsWithHistory(
       );
     if (matched) {
       alignedStops.push(matched);
-    } else if (typeof histDest.lat === 'number' && typeof histDest.lng === 'number') {
-      alignedStops.push({
-        id: String(histDest.id),
-        name: histDest.name,
-        category: histDest.category || 'Wisata Jawa Barat',
-        coordinates: [histDest.lng, histDest.lat],
-        is_start_point: false,
-        media: [],
-      });
+    } else {
+      const hLat = toCoord(histDest.lat);
+      const hLng = toCoord(histDest.lng);
+      if (hLat !== null && hLng !== null) {
+        alignedStops.push({
+          id: String(histDest.id),
+          name: histDest.name,
+          category: histDest.category || 'Wisata Jawa Barat',
+          coordinates: [hLng, hLat],
+          is_start_point: false,
+          media: [],
+        });
+      }
     }
   }
 

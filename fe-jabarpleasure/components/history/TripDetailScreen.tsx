@@ -212,6 +212,13 @@ export default function TripDetailScreen({
             <button
               type="button"
               onClick={() => {
+                if (typeof window !== 'undefined') {
+                  try {
+                    sessionStorage.setItem('jp_active_timelapse_trip', JSON.stringify(currentTrip));
+                  } catch {
+                    // ignore
+                  }
+                }
                 router.push(`/history/${currentTrip.id || 'latest'}/timelapse`);
               }}
               className="flex-1 py-2.5 px-3 min-h-[48px] bg-[#4941EC] hover:bg-[#3D35D9] active:scale-[0.99] text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm shadow-[#4941EC]/20 transition-all cursor-pointer"

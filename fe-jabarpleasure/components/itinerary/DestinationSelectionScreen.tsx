@@ -457,7 +457,12 @@ export default function DestinationSelectionScreen({
       return;
     }
     setLimitNotice(null);
-    setSelectedDestinations((prev) => [...prev, dest]);
+    setSelectedDestinations((prev) => {
+      if (prev.some((d) => d.id === dest.id) || prev.length >= MAX_ITINERARY_DESTINATIONS) {
+        return prev;
+      }
+      return [...prev, dest];
+    });
   };
 
   const handleRemoveDestination = (destId: string) => {
@@ -766,7 +771,13 @@ export default function DestinationSelectionScreen({
             </div>
 
             {/* Search Input for next stops */}
-            <div className="relative flex items-center bg-white rounded-xl border border-gray-200 px-3.5 py-2.5 shadow-2xs focus-within:border-[#4941EC] focus-within:ring-2 focus-within:ring-[#4941EC]/15 transition-all">
+            <div
+              className={`relative flex items-center rounded-xl border px-3.5 py-2.5 shadow-2xs transition-all ${
+                isMaxReached
+                  ? 'bg-gray-100 border-gray-200 opacity-75 cursor-not-allowed'
+                  : 'bg-white border-gray-200 focus-within:border-[#4941EC] focus-within:ring-2 focus-within:ring-[#4941EC]/15'
+              }`}
+            >
               {isSearching ? (
                 <Loader2 className="w-4 h-4 text-[#4941EC] animate-spin mr-2.5 shrink-0" />
               ) : (
@@ -774,10 +785,15 @@ export default function DestinationSelectionScreen({
               )}
               <input
                 type="text"
+                disabled={isMaxReached}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Cari destinasi berikutnya di ${detectedRegion}...`}
-                className="w-full bg-transparent text-xs text-gray-900 placeholder:text-gray-400 focus:outline-none font-medium"
+                placeholder={
+                  isMaxReached
+                    ? `Batas maksimal ${MAX_ITINERARY_DESTINATIONS} destinasi tercapai`
+                    : `Cari destinasi berikutnya di ${detectedRegion}...`
+                }
+                className="w-full bg-transparent text-xs text-gray-900 placeholder:text-gray-400 focus:outline-none font-medium disabled:cursor-not-allowed"
               />
               {searchQuery && (
                 <button
@@ -1182,7 +1198,7 @@ export default function DestinationSelectionScreen({
                 type="button"
                 onClick={() => {
                   setShowConfirmFinishModal(false);
-                  onFinishSelection?.(selectedDestinations);
+                  onFinishSelection?.(selectedDestinations.slice(0, MAX_ITINERARY_DESTINATIONS));
                 }}
                 className="py-2.5 px-3 rounded-xl bg-[#4941EC] hover:bg-[#3D35D9] text-white font-semibold text-xs transition-colors cursor-pointer shadow-xs"
               >

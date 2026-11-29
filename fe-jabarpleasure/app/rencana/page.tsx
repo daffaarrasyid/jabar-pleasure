@@ -15,6 +15,7 @@ import { createItinerary, updateItinerary, deleteItinerary, completeItinerary } 
 import { fetchRoadRoute } from '@/lib/routing';
 import { getAuthToken, removeAuthToken, getUserTripHistoryKey, getUserActiveTripKey } from '@/lib/auth';
 import {
+  MAX_ITINERARY_DESTINATIONS,
   consumeWishlistItinerarySeed,
   mapItineraryItemsToDestinationOptions,
   mapWaypointsToDestinationOptions,
@@ -120,7 +121,7 @@ export default function RencanaPage() {
             setFormDeparture(draft.origin);
           }
           if (draft.destinations && Array.isArray(draft.destinations)) {
-            setFormDestinations(draft.destinations);
+            setFormDestinations(draft.destinations.slice(0, MAX_ITINERARY_DESTINATIONS));
           }
           if (draft.title) {
             setDraftTitle(draft.title);
@@ -320,7 +321,7 @@ export default function RencanaPage() {
           onNavigateToRiwayat={() => router.push('/riwayat')}
           onWishlistClick={() => router.push('/home?tab=wishlist')}
           onFinishSelection={(selected) => {
-            setFormDestinations(selected);
+            setFormDestinations(selected.slice(0, MAX_ITINERARY_DESTINATIONS));
             setActiveItinerary(null);
             setCurrentScreen('itinerary-summary');
           }}
@@ -570,13 +571,34 @@ export default function RencanaPage() {
               cleanOrigin += ', Jawa Barat';
             }
 
-            // Move plan in backend if activeItinerary exists or activeTrip?.itineraryId
-            const itId = activeItinerary?.id || activeTrip?.itineraryId;
+            // Move plan in backend if activeItinerary exists, otherwise persist completed trip so timelapse resolves via DB
+            let itId = activeItinerary?.id || activeTrip?.itineraryId;
             if (itId) {
               try {
                 await completeItinerary(itId);
               } catch (e) {
                 console.warn('Failed to mark itinerary as completed on backend:', e);
+              }
+            } else if (currentWps && currentWps.length > 0) {
+              const visitedWps = currentWps.slice(0, count);
+              const destIds = visitedWps
+                .map((w: any) => parseInt(String(w.id), 10))
+                .filter((id: number) => !isNaN(id) && id > 0)
+                .slice(0, MAX_ITINERARY_DESTINATIONS);
+              if (destIds.length > 0) {
+                try {
+                  const created = await createItinerary({
+                    title: activeTrip?.title || summaryTitle,
+                    departure_lat: activeTrip?.originLat ?? summaryOriginLat,
+                    departure_lng: activeTrip?.originLng ?? summaryOriginLng,
+                    departure_name: activeTrip?.originName || summaryOriginName,
+                    status: 'completed',
+                    destinations: destIds,
+                  });
+                  if (created?.id) itId = created.id;
+                } catch (e) {
+                  console.warn('Failed saving completed local trip to backend:', e);
+                }
               }
             }
 

@@ -165,8 +165,11 @@ export default function Home() {
         const cleanDate = formatHumanDate(rawDate);
         const completedDay = formatCompletedDayDate(rawDate);
         const destItems: DestinationItem[] = (it.items || []).map((item, idx) => ({
-          id: String(item.id || idx + 1),
+          id: String(item.destination_id || item.destination?.id || idx + 1),
           name: item.destination?.name || 'Destinasi Wisata',
+          category: item.destination?.category?.name,
+          lat: typeof item.destination?.latitude === 'number' ? item.destination.latitude : undefined,
+          lng: typeof item.destination?.longitude === 'number' ? item.destination.longitude : undefined,
           time: `${cleanDate} • Selesai`,
           status: 'Selesai',
           photoCount: 0,
@@ -779,10 +782,11 @@ export default function Home() {
           onWishlistClick={() => openWishlist('destination-selection')}
           onNotificationClick={() => setIsNotificationOpen(true)}
           onFinishSelection={async (destinations) => {
-            setPlanDestinations(destinations);
+            const clamped = destinations.slice(0, 5);
+            setPlanDestinations(clamped);
             if (savedPlanId) {
               try {
-                const destPayload = destinations.map((w) => {
+                const destPayload = clamped.map((w) => {
                   const num = parseInt(w.id, 10);
                   return isNaN(num) ? 1 : num;
                 });
