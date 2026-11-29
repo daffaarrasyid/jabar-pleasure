@@ -3,8 +3,10 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
-import { getTripTimelapse, TimelapseData } from '@/lib/api';
+import { getTripTimelapse, searchDestinations, TimelapseData, TimelapseStop } from '@/lib/api';
+import { getUserTripHistoryKey } from '@/lib/auth';
 import { fetchRoadRoute } from '@/lib/routing';
+import type { TripItem } from '@/components/history/historyData';
 import TimelapseSkeleton from '@/components/timelapse/TimelapseSkeleton';
 import { AlertCircle, ArrowLeft, RotateCcw } from 'lucide-react';
 
@@ -16,6 +18,176 @@ const Timelapse3DPlayer = dynamic(
     loading: () => <TimelapseSkeleton />,
   }
 );
+
+const DEFAULT_JABAR_BOUNDARY: TimelapseData['boundary_geojson'] = {
+  type: 'Feature',
+  properties: { name: 'Provinsi Jawa Barat', prov_code: '32' },
+  geometry: {
+    type: 'Polygon',
+    coordinates: [[
+      [106.35, -5.9],
+      [106.9, -5.95],
+      [107.5, -6.15],
+      [108.3, -6.3],
+      [108.8, -6.75],
+      [108.85, -7.5],
+      [108.6, -7.8],
+      [108.2, -7.75],
+      [107.5, -7.7],
+      [106.9, -7.45],
+      [106.35, -7.05],
+      [106.35, -5.9],
+    ]],
+  },
+};
+
+function findLocalHistoryTrip(tripId: string): TripItem | null {
+  if (typeof window === 'undefined' || !tripId) return null;
+  try {
+    const raw = localStorage.getItem(getUserTripHistoryKey());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    if (tripId === 'latest') {
+      return (parsed[0] as TripItem) || null;
+    }
+    const cleanId = tripId.replace(/^trip-/, '');
+    return (
+      parsed.find(
+        (t: TripItem) =>
+          t.id === tripId ||
+          t.id === `trip-${cleanId}` ||
+          t.id.replace(/^trip-/, '') === cleanId
+      ) || null
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function buildTimelapseFromLocalTrip(trip: TripItem): Promise<TimelapseData | null> {
+  if (!trip.destinations || trip.destinations.length === 0) return null;
+
+  const originLat = trip.originLat ?? -6.595;
+  const originLng = trip.originLng ?? 106.7972;
+  const originName = trip.originName || trip.location || 'Titik Keberangkatan';
+
+  const startStop: TimelapseStop = {
+    id: 'start-point',
+    name: originName,
+    category: 'Titik Keberangkatan',
+    coordinates: [originLng, originLat],
+    is_start_point: true,
+    media: [],
+  };
+
+  const destStops: TimelapseStop[] = [];
+  for (const dest of trip.destinations) {
+    let lat = dest.lat;
+    let lng = dest.lng;
+
+    // Resolve coordinates via search API if missing on legacy locally-cached items
+    if (typeof lat !== 'number' || typeof lng !== 'number') {
+      try {
+        const matches = await searchDestinations(dest.name, { limit: 5 });
+        const exact =
+          matches.find((m) => String(m.id) === String(dest.id)) ||
+          matches.find((m) => m.name.toLowerCase() === dest.name.toLowerCase()) ||
+          matches[0];
+        if (exact && exact.latitude != null && exact.longitude != null) {
+          lat = Number(exact.latitude);
+          lng = Number(exact.longitude);
+        }
+      } catch {
+        // ignore lookup failure
+      }
+    }
+
+    if (typeof lat !== 'number' || typeof lng !== 'number') continue;
+
+    destStops.push({
+      id: String(dest.id),
+      name: dest.name,
+      category: dest.category || 'Wisata Jawa Barat',
+      coordinates: [lng, lat],
+      is_start_point: false,
+      media: (dest.photos || []).map((p, idx) => ({
+        id: `${dest.id}-${idx}`,
+        type: p.isVideo ? 'video' : 'image',
+        url: p.url,
+        caption: p.caption,
+      })),
+    });
+  }
+
+  if (destStops.length === 0) return null;
+
+  const stops = [startStop, ...destStops];
+  return {
+    trip_id: trip.id,
+    title: trip.title,
+    boundary_geojson: DEFAULT_JABAR_BOUNDARY,
+    city_center: destStops[0].coordinates,
+    route_polyline: {
+      type: 'LineString',
+      coordinates: stops.map((s) => s.coordinates),
+    },
+    stops,
+  };
+}
+
+function alignBackendStopsWithHistory(
+  backendData: TimelapseData,
+  localTrip: TripItem
+): TimelapseData {
+  if (!localTrip.destinations || localTrip.destinations.length === 0) {
+    return backendData;
+  }
+
+  const startStop =
+    backendData.stops.find((s) => s.is_start_point) || backendData.stops[0];
+  const backendDestStops = backendData.stops.filter((s) => !s.is_start_point);
+
+  const alignedStops: TimelapseStop[] = [];
+  for (const histDest of localTrip.destinations) {
+    const matched =
+      backendDestStops.find((s) => String(s.id) === String(histDest.id)) ||
+      backendDestStops.find(
+        (s) => s.name.trim().toLowerCase() === histDest.name.trim().toLowerCase()
+      );
+    if (matched) {
+      alignedStops.push(matched);
+    } else if (typeof histDest.lat === 'number' && typeof histDest.lng === 'number') {
+      alignedStops.push({
+        id: String(histDest.id),
+        name: histDest.name,
+        category: histDest.category || 'Wisata Jawa Barat',
+        coordinates: [histDest.lng, histDest.lat],
+        is_start_point: false,
+        media: [],
+      });
+    }
+  }
+
+  if (alignedStops.length === 0) {
+    return backendData;
+  }
+
+  const nextStops = startStop ? [startStop, ...alignedStops] : alignedStops;
+  const stopsChanged =
+    nextStops.length !== backendData.stops.length ||
+    nextStops.some((s, i) => String(s.id) !== String(backendData.stops[i]?.id));
+
+  return {
+    ...backendData,
+    title: localTrip.title || backendData.title,
+    city_center: alignedStops[0]?.coordinates || backendData.city_center,
+    stops: nextStops,
+    route_polyline: stopsChanged
+      ? { type: 'LineString', coordinates: nextStops.map((s) => s.coordinates) }
+      : backendData.route_polyline,
+  };
+}
 
 export default function TripTimelapsePage() {
   const params = useParams();
@@ -31,8 +203,25 @@ export default function TripTimelapsePage() {
     setIsLoading(true);
     setErrorMessage(null);
 
+    const cleanId = tripId.replace(/^trip-/, '');
+    const localTrip = findLocalHistoryTrip(tripId);
+
     try {
-      const data = await getTripTimelapse(tripId);
+      let data = await getTripTimelapse(tripId);
+
+      // Guard: ensure returned backend trip actually matches the requested history trip
+      if (data && tripId !== 'latest' && String(data.trip_id) !== cleanId) {
+        data = null;
+      }
+
+      if (data && localTrip) {
+        data = alignBackendStopsWithHistory(data, localTrip);
+      }
+
+      if ((!data || !data.stops || data.stops.length === 0) && localTrip) {
+        data = await buildTimelapseFromLocalTrip(localTrip);
+      }
+
       if (data && data.stops && data.stops.length > 0) {
         // If route_polyline is missing or straight lines between stops, enhance with OSRM road network
         if (

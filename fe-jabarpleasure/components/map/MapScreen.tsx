@@ -12,6 +12,7 @@ import { MarkerData } from '@/components/map/WebGisMap';
 import { getNearbyDestinations, searchDestinations, logUserBehavior, ApiDestination, createItinerary, ApiItinerary } from '@/lib/api';
 import { fetchRoadRoute } from '@/lib/routing';
 import { getStoredUserLocation, setStoredUserLocation } from '@/lib/locationStorage';
+import { MAX_ITINERARY_DESTINATIONS } from '@/lib/wishlistSeed';
 
 // Dynamic import with SSR disabled for Leaflet WebGIS Map
 const WebGisMap = dynamic(() => import('@/components/map/WebGisMap'), {
@@ -562,21 +563,31 @@ export default function MapScreen({
     setZoomLevel(15);
   };
 
-  // Handler Toggle Selection Bookmark
+  // Handler Toggle Selection Bookmark (maksimal 5 destinasi)
   const handleToggleDestination = (id: string) => {
-    setSelectedDestIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+    setSelectedDestIds((prev) => {
+      if (prev.includes(id)) {
+        return prev.filter((item) => item !== id);
+      }
+      if (prev.length >= MAX_ITINERARY_DESTINATIONS) {
+        if (typeof window !== 'undefined') {
+          window.alert(`Maksimal ${MAX_ITINERARY_DESTINATIONS} destinasi per rencana perjalanan.`);
+        }
+        return prev;
+      }
+      return [...prev, id];
+    });
   };
 
   // Handler Simpan Destinasi ke Rencana / Wishlist (Tanpa langsung commit ke database)
   const handleSaveDestinations = (savedItems: NearbyDestination[]) => {
-    const itemsToSave =
+    const rawItems =
       savedItems.length > 0
         ? savedItems
         : activeDestinationId
         ? destinations.filter((d) => d.id === activeDestinationId)
         : [];
+    const itemsToSave = rawItems.slice(0, MAX_ITINERARY_DESTINATIONS);
 
     if (itemsToSave.length === 0) return;
 

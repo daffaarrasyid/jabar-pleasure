@@ -588,6 +588,9 @@ export default function RencanaPage() {
               duration: '1 hari',
               dateRange: dateStr,
               location: cleanOrigin,
+              originName: activeTrip?.originName || summaryOriginName,
+              originLat: activeTrip?.originLat ?? summaryOriginLat,
+              originLng: activeTrip?.originLng ?? summaryOriginLng,
               completedDate: completedDateWithDay,
               stats: {
                 destinations: count,
@@ -599,6 +602,9 @@ export default function RencanaPage() {
               destinations: (currentWps || []).slice(0, count).map((w: any, idx: number) => ({
                 id: w.id,
                 name: w.name,
+                category: w.category || 'Wisata Jawa Barat',
+                lat: typeof w.lat === 'number' ? w.lat : undefined,
+                lng: typeof w.lng === 'number' ? w.lng : undefined,
                 time: `${dateStr} • Selesai`,
                 status: 'Sudah dikunjungi',
                 photoCount: 0,

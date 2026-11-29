@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { ArrowLeft, Calendar, Navigation, Users, Trash2, Check } from 'lucide-react';
 import AppHeader from '@/components/layout/AppHeader';
 import BottomNav, { NavTabId } from '@/components/layout/BottomNav';
@@ -8,6 +8,7 @@ import { getWishlists, deleteWishlist, ApiWishlist } from '@/lib/api';
 import { getCategoryMeta } from '@/lib/categoryMeta';
 import { DestinationDetailData } from '@/components/ui/DestinationDetailModal';
 import {
+  MAX_ITINERARY_DESTINATIONS,
   mapWishlistsToDestinationOptions,
   saveWishlistItinerarySeed,
 } from '@/lib/wishlistSeed';
@@ -119,8 +120,24 @@ export default function WishlistScreen({
 }: WishlistScreenProps) {
   const [wishlists, setWishlists] = useState<ApiWishlist[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  // Track deselected destination IDs so all wishlist items are selected by default
+  // Track deselected destination IDs so up to MAX_ITINERARY_DESTINATIONS items are selected by default
   const [excludedIds, setExcludedIds] = useState<Set<number>>(new Set());
+  const [limitNotice, setLimitNotice] = useState<string | null>(null);
+  const hasUserToggledSelectionRef = useRef(false);
+
+  const applyDefaultMaxLimit = (items: ApiWishlist[]) => {
+    const nextExcluded = new Set<number>();
+    let kept = 0;
+    for (const w of items) {
+      if (!w.destination) continue;
+      if (kept < MAX_ITINERARY_DESTINATIONS) {
+        kept++;
+      } else {
+        nextExcluded.add(w.destination.id);
+      }
+    }
+    return nextExcluded;
+  };
 
   // Fetch real wishlist data from database on mount (SWR)
   useEffect(() => {
@@ -145,7 +162,11 @@ export default function WishlistScreen({
     getWishlists()
       .then((data) => {
         if (!isMounted) return;
-        setWishlists(data || []);
+        const list = data || [];
+        setWishlists(list);
+        if (!hasUserToggledSelectionRef.current && list.length > MAX_ITINERARY_DESTINATIONS) {
+          setExcludedIds(applyDefaultMaxLimit(list));
+        }
         if (typeof window !== 'undefined') {
           try {
             sessionStorage.setItem('jp_cached_wishlists', JSON.stringify(data || []));
@@ -213,35 +234,54 @@ export default function WishlistScreen({
   }, [wishlists, excludedIds]);
 
   const selectedCount = selectedIdsSet.size;
-  const isAllSelected = totalCount > 0 && selectedCount === totalCount;
+  const maxSelectableCount = Math.min(totalCount, MAX_ITINERARY_DESTINATIONS);
+  const isAllSelected = maxSelectableCount > 0 && selectedCount >= maxSelectableCount;
 
   const toggleItemSelection = (e: React.MouseEvent, destId: number) => {
     e.stopPropagation();
+    hasUserToggledSelectionRef.current = true;
     setExcludedIds((prev) => {
       const next = new Set(prev);
       if (next.has(destId)) {
+        if (selectedIdsSet.size >= MAX_ITINERARY_DESTINATIONS) {
+          setLimitNotice(`Maksimal ${MAX_ITINERARY_DESTINATIONS} destinasi yang dapat dibawa ke itinerary.`);
+          return prev;
+        }
         next.delete(destId);
+        setLimitNotice(null);
       } else {
         next.add(destId);
+        setLimitNotice(null);
       }
       return next;
     });
   };
 
   const handleToggleSelectAll = () => {
+    hasUserToggledSelectionRef.current = true;
     if (isAllSelected) {
       const allIds = new Set<number>();
       wishlists.forEach((w) => {
         if (w.destination) allIds.add(w.destination.id);
       });
       setExcludedIds(allIds);
+      setLimitNotice(null);
     } else {
-      setExcludedIds(new Set());
+      const nextExcluded = applyDefaultMaxLimit(wishlists);
+      setExcludedIds(nextExcluded);
+      if (wishlists.length > MAX_ITINERARY_DESTINATIONS) {
+        setLimitNotice(`Maksimal ${MAX_ITINERARY_DESTINATIONS} destinasi pertama yang dipilih.`);
+      } else {
+        setLimitNotice(null);
+      }
     }
   };
 
   const handleBuildItineraryClick = () => {
-    const selectedOptions = mapWishlistsToDestinationOptions(wishlists, selectedIdsSet);
+    const selectedOptions = mapWishlistsToDestinationOptions(wishlists, selectedIdsSet).slice(
+      0,
+      MAX_ITINERARY_DESTINATIONS
+    );
     if (selectedOptions.length === 0) return;
 
     saveWishlistItinerarySeed(selectedOptions);
@@ -478,10 +518,16 @@ export default function WishlistScreen({
             <div className="flex items-center gap-2 mt-3.5 flex-wrap">
               <span className="px-3 py-1 bg-white text-[#4941EC] font-bold text-[11px] rounded-full shadow-xs">
                 {selectedCount > 0
-                  ? `${selectedCount} destinasi terpilih untuk itinerary`
-                  : 'Pilih minimal 1 destinasi di atas'}
+                  ? `${selectedCount}/${MAX_ITINERARY_DESTINATIONS} destinasi terpilih (maks. ${MAX_ITINERARY_DESTINATIONS})`
+                  : `Pilih 1-${MAX_ITINERARY_DESTINATIONS} destinasi di atas`}
               </span>
             </div>
+
+            {limitNotice && (
+              <p className="text-[11px] text-amber-200 font-semibold mt-2">
+                {limitNotice}
+              </p>
+            )}
 
             {/* Full-width Call to Action Button */}
             <button

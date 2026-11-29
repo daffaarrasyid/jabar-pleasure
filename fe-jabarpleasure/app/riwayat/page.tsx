@@ -146,6 +146,51 @@ function RiwayatContent() {
             localTrip?.image ||
             '/tugu-kujang.jpg';
 
+          const allApiDestinations: DestinationItem[] = (itin.items || []).map((it, idx) => {
+            const localDest = localTrip?.destinations?.find(
+              (ld) => String(ld.id) === String(it.destination_id)
+            ) || localTrip?.destinations?.[idx];
+            const rawLat = it.destination?.latitude;
+            const rawLng = it.destination?.longitude;
+            const numLat = typeof rawLat === 'number' ? rawLat : rawLat ? parseFloat(String(rawLat)) : undefined;
+            const numLng = typeof rawLng === 'number' ? rawLng : rawLng ? parseFloat(String(rawLng)) : undefined;
+
+            return {
+              id: String(it.destination_id || idx + 1),
+              name: it.destination?.name || `Destinasi ${idx + 1}`,
+              category: it.destination?.category?.name || localDest?.category,
+              lat: Number.isFinite(numLat) ? numLat : localDest?.lat,
+              lng: Number.isFinite(numLng) ? numLng : localDest?.lng,
+              time: `${cleanDate} • Selesai`,
+              status: 'Sudah dikunjungi',
+              photoCount: localDest?.photoCount || 0,
+              image: it.destination?.cover_image_url || it.destination?.cover_image || firstImage,
+              location: it.destination?.address || originName,
+              visitDate: cleanDate,
+              visitTime: 'Selesai',
+              notes: localDest?.notes || `Kunjungan ke-${idx + 1} rencana perjalanan ${itin.title}`,
+              photos: localDest?.photos || [],
+            };
+          });
+
+          // If local history recorded a partial visit subset (e.g. finished after 2 stops), preserve it with coords
+          const effectiveDestinations: DestinationItem[] =
+            localTrip?.destinations &&
+            localTrip.destinations.length > 0 &&
+            localTrip.destinations.length < allApiDestinations.length
+              ? localTrip.destinations.map((ld) => {
+                  const matchedApi = allApiDestinations.find(
+                    (ad) => String(ad.id) === String(ld.id) || ad.name === ld.name
+                  );
+                  return {
+                    ...ld,
+                    lat: ld.lat ?? matchedApi?.lat,
+                    lng: ld.lng ?? matchedApi?.lng,
+                    category: ld.category ?? matchedApi?.category,
+                  };
+                })
+              : allApiDestinations;
+
           return {
             id: itinId,
             title: itin.title,
@@ -157,30 +202,18 @@ function RiwayatContent() {
                 : '1 hari',
             dateRange: cleanDate,
             location: originName,
+            originName,
+            originLat: itin.departure_lat ?? localTrip?.originLat ?? undefined,
+            originLng: itin.departure_lng ?? localTrip?.originLng ?? undefined,
             completedDate: completedDayDate,
             stats: {
-              destinations: itin.items?.length || 1,
+              destinations: effectiveDestinations.length || 1,
               photos: localTrip?.stats?.photos || 0,
               video: localTrip?.stats?.video || 0,
             },
             initials: ['JP'],
             image: firstImage,
-            destinations: (itin.items || []).map((it, idx) => {
-              const localDest = localTrip?.destinations?.[idx];
-              return {
-                id: String(it.destination_id || idx + 1),
-                name: it.destination?.name || `Destinasi ${idx + 1}`,
-                time: `${cleanDate} • Selesai`,
-                status: 'Sudah dikunjungi',
-                photoCount: localDest?.photoCount || 0,
-                image: it.destination?.cover_image_url || it.destination?.cover_image || firstImage,
-                location: it.destination?.address || originName,
-                visitDate: cleanDate,
-                visitTime: 'Selesai',
-                notes: localDest?.notes || `Kunjungan ke-${idx + 1} rencana perjalanan ${itin.title}`,
-                photos: localDest?.photos || [],
-              };
-            }),
+            destinations: effectiveDestinations,
           };
         });
 

@@ -70,8 +70,11 @@ class ItineraryController extends Controller
             'departure_name' => 'nullable|string|max:150',
             'route_geojson' => 'nullable|array',
             'status' => 'nullable|string|max:30',
-            'destinations' => 'required|array|min:1',
+            'destinations' => 'required|array|min:1|max:5',
             'destinations.*' => 'required',
+        ], [
+            'destinations.max' => 'Maksimal 5 destinasi per rencana perjalanan.',
+            'destinations.min' => 'Pilih minimal 1 destinasi untuk rencana perjalanan.',
         ]);
 
         if ($validator->fails()) {
@@ -264,32 +267,19 @@ class ItineraryController extends Controller
             },
         ]);
 
+        $itinerary = null;
         if (is_numeric($rawId)) {
             $query->where('id', (int) $rawId);
-        } else {
             if ($user) {
                 $query->where('user_id', $user->id);
             }
-        }
-
-        $itinerary = $query->first();
-
-        // Fallback: If not found by given ID, retrieve latest completed itinerary
-        if (!$itinerary) {
-            $fallbackQuery = Itinerary::select([
-                'itineraries.*',
-                DB::raw('ST_Y(departure_location::geometry) as departure_lat'),
-                DB::raw('ST_X(departure_location::geometry) as departure_lng'),
-            ])->with([
-                'items.destination' => function ($q) {
-                    $q->withCoordinates()->with('category');
-                },
-            ])->latest();
-
+            $itinerary = $query->first();
+        } elseif ($rawId === 'latest') {
             if ($user) {
-                $fallbackQuery->where('user_id', $user->id);
+                $query->where('user_id', $user->id);
             }
-            $itinerary = $fallbackQuery->first();
+            $itinerary = $query->where('status', 'completed')->latest()->first()
+                ?? $query->latest()->first();
         }
 
         if (!$itinerary) {
@@ -498,7 +488,10 @@ class ItineraryController extends Controller
             'departure_name' => 'nullable|string|max:150',
             'route_geojson' => 'nullable|array',
             'status' => 'nullable|string|max:30',
-            'destinations' => 'nullable|array',
+            'destinations' => 'nullable|array|min:1|max:5',
+        ], [
+            'destinations.max' => 'Maksimal 5 destinasi per rencana perjalanan.',
+            'destinations.min' => 'Pilih minimal 1 destinasi untuk rencana perjalanan.',
         ]);
 
         if ($validator->fails()) {

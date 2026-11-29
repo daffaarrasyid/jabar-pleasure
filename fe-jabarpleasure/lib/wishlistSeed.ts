@@ -4,6 +4,7 @@ import type { DestinationOption } from '@/components/itinerary/DestinationSelect
 import type { RouteWaypoint } from '@/components/itinerary/ItinerarySummaryScreen';
 
 export const WISHLIST_ITINERARY_SEED_KEY = 'jabarpleasure_wishlist_itinerary_seed';
+export const MAX_ITINERARY_DESTINATIONS = 5;
 
 /**
  * Convert saved ApiWishlist records into DestinationOption items

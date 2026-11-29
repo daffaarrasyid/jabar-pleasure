@@ -19,6 +19,7 @@ import {
 import AppHeader from '@/components/layout/AppHeader';
 import BottomNav, { NavTabId } from '@/components/layout/BottomNav';
 import { getDestinations, searchDestinations, ApiDestination } from '@/lib/api';
+import { MAX_ITINERARY_DESTINATIONS } from '@/lib/wishlistSeed';
 
 export interface DestinationOption {
   id: string;
@@ -155,17 +156,20 @@ export default function DestinationSelectionScreen({
   const [isSearching, setIsSearching] = useState<boolean>(false);
   const searchDebounceRef = useRef<NodeJS.Timeout | null>(null);
 
-  // State destinasi yang sudah dimasukkan ke rute
+  // State destinasi yang sudah dimasukkan ke rute (maksimal 5 destinasi)
   const [selectedDestinations, setSelectedDestinations] = useState<DestinationOption[]>(
-    initialSelectedDestinations && initialSelectedDestinations.length > 0 ? initialSelectedDestinations : []
+    initialSelectedDestinations && initialSelectedDestinations.length > 0
+      ? initialSelectedDestinations.slice(0, MAX_ITINERARY_DESTINATIONS)
+      : []
   );
+  const [limitNotice, setLimitNotice] = useState<string | null>(null);
   const [prevInitSelected, setPrevInitSelected] = useState<DestinationOption[] | undefined>(
     initialSelectedDestinations
   );
   if (initialSelectedDestinations !== prevInitSelected) {
     setPrevInitSelected(initialSelectedDestinations);
     if (initialSelectedDestinations && initialSelectedDestinations.length > 0) {
-      setSelectedDestinations(initialSelectedDestinations);
+      setSelectedDestinations(initialSelectedDestinations.slice(0, MAX_ITINERARY_DESTINATIONS));
     }
   }
 
@@ -443,14 +447,21 @@ export default function DestinationSelectionScreen({
     };
   }, [searchQuery, originLat, originLng, destinationOptions]);
 
-  // Toggle atau tambah destinasi ke rute
+  // Toggle atau tambah destinasi ke rute (maksimal 5 destinasi)
+  const isMaxReached = selectedDestinations.length >= MAX_ITINERARY_DESTINATIONS;
+
   const handleAddDestination = (dest: DestinationOption) => {
-    if (!selectedDestinations.some((d) => d.id === dest.id)) {
-      setSelectedDestinations((prev) => [...prev, dest]);
+    if (selectedDestinations.some((d) => d.id === dest.id)) return;
+    if (selectedDestinations.length >= MAX_ITINERARY_DESTINATIONS) {
+      setLimitNotice(`Maksimal ${MAX_ITINERARY_DESTINATIONS} destinasi per rencana perjalanan.`);
+      return;
     }
+    setLimitNotice(null);
+    setSelectedDestinations((prev) => [...prev, dest]);
   };
 
   const handleRemoveDestination = (destId: string) => {
+    setLimitNotice(null);
     setSelectedDestinations((prev) => prev.filter((d) => d.id !== destId));
   };
 
@@ -649,10 +660,22 @@ export default function DestinationSelectionScreen({
                     Geser ikon handle untuk mengatur urutan
                   </p>
                 </div>
-                <span className="bg-[#E6F8F0] text-[#10B981] text-xs font-semibold px-2.5 py-0.5 rounded-md">
-                  {selectedDestinations.length} destinasi
+                <span
+                  className={`text-xs font-semibold px-2.5 py-0.5 rounded-md ${
+                    isMaxReached
+                      ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                      : 'bg-[#E6F8F0] text-[#10B981]'
+                  }`}
+                >
+                  {selectedDestinations.length}/{MAX_ITINERARY_DESTINATIONS} destinasi
                 </span>
               </div>
+
+              {(isMaxReached || limitNotice) && (
+                <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">
+                  {limitNotice || `Batas maksimal ${MAX_ITINERARY_DESTINATIONS} destinasi tercapai. Hapus salah satu jika ingin mengganti.`}
+                </div>
+              )}
 
               {/* Added Destinations List with Drag & Drop & Quick Up/Down */}
               <div className="flex flex-col gap-2.5">
@@ -819,12 +842,13 @@ export default function DestinationSelectionScreen({
                         </div>
                         <button
                           type="button"
+                          disabled={isMaxReached}
                           onClick={() => {
                             handleAddDestination(dest);
                             setSearchQuery('');
                           }}
                           aria-label={`Tambah ${dest.name} ke rute`}
-                          className="w-8 h-8 rounded-xl bg-[#4941EC] hover:bg-[#3D35D9] active:scale-95 text-white flex items-center justify-center shadow-xs cursor-pointer shrink-0 transition-all mt-1"
+                          className="w-8 h-8 rounded-xl bg-[#4941EC] hover:bg-[#3D35D9] active:scale-95 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed text-white flex items-center justify-center shadow-xs cursor-pointer shrink-0 transition-all mt-1"
                         >
                           <Plus className="w-4 h-4 stroke-[2.5]" />
                         </button>
@@ -904,9 +928,10 @@ export default function DestinationSelectionScreen({
                             </div>
                             <button
                               type="button"
+                              disabled={isMaxReached}
                               onClick={() => handleAddDestination(dest)}
                               aria-label={`Tambah ${dest.name} ke rute`}
-                              className="w-8 h-8 rounded-xl bg-[#4941EC] hover:bg-[#3D35D9] active:scale-95 text-white flex items-center justify-center shadow-xs cursor-pointer shrink-0 transition-all mt-1"
+                              className="w-8 h-8 rounded-xl bg-[#4941EC] hover:bg-[#3D35D9] active:scale-95 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed text-white flex items-center justify-center shadow-xs cursor-pointer shrink-0 transition-all mt-1"
                             >
                               <Plus className="w-4 h-4 stroke-[2.5]" />
                             </button>
@@ -1117,7 +1142,7 @@ export default function DestinationSelectionScreen({
         {isMauKemanaLagi && (
           <div className="flex flex-col gap-2 mt-4">
             <p className="text-xs text-gray-500 text-center font-medium">
-              {selectedDestinations.length} destinasi sudah masuk rute
+              {selectedDestinations.length}/{MAX_ITINERARY_DESTINATIONS} destinasi sudah masuk rute
             </p>
             <button
               type="button"

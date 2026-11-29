@@ -19,7 +19,7 @@ import TripShowcaseScreen from '@/components/history/TripShowcaseScreen';
 import { TripItem, DestinationItem } from '@/components/history/historyData';
 import Toast from '@/components/ui/Toast';
 import DestinationDetailModal, { DestinationDetailData } from '@/components/ui/DestinationDetailModal';
-import { createItinerary, updateItinerary, deleteItinerary } from '@/lib/api';
+import { createItinerary, updateItinerary, deleteItinerary, completeItinerary } from '@/lib/api';
 import { getAuthToken, removeAuthToken, getUserTripHistoryKey } from '@/lib/auth';
 import { getStoredUserLocation } from '@/lib/locationStorage';
 import { fetchRoadRoute } from '@/lib/routing';
@@ -541,19 +541,30 @@ export default function MapPage() {
           startTime={tripStartTime}
           waypoints={summaryWaypoints}
           onBack={() => setCurrentScreen('itinerary')}
-          onFinishTrip={(visitedCount) => {
+          onFinishTrip={async (visitedCount) => {
             const count = typeof visitedCount === 'number' ? visitedCount : (summaryWaypoints?.length || 1);
             const now = new Date();
             const dateStr = now.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+            const itId = activeItinerary?.id;
+            if (itId) {
+              try {
+                await completeItinerary(itId);
+              } catch (e) {
+                console.warn('Failed to mark itinerary as completed on backend:', e);
+              }
+            }
 
             const newHistoryItem: TripItem = {
-              id: `trip-${Date.now()}`,
+              id: itId ? `trip-${itId}` : `trip-${Date.now()}`,
               title: summaryTitle,
               category: 'Rencana Perjalanan',
               status: 'Selesai',
               duration: '1 hari',
               dateRange: dateStr,
               location: `${summaryOriginName}, Jawa Barat`,
+              originName: summaryOriginName,
+              originLat: summaryOriginLat,
+              originLng: summaryOriginLng,
               completedDate: dateStr,
               stats: {
                 destinations: count,
@@ -565,6 +576,9 @@ export default function MapPage() {
               destinations: (summaryWaypoints || []).slice(0, count).map((w: any, idx: number) => ({
                 id: w.id,
                 name: w.name,
+                category: w.category || 'Wisata Jawa Barat',
+                lat: typeof w.lat === 'number' ? w.lat : undefined,
+                lng: typeof w.lng === 'number' ? w.lng : undefined,
                 time: `${dateStr} • Selesai`,
                 status: 'Sudah dikunjungi',
                 photoCount: 0,
@@ -578,7 +592,7 @@ export default function MapPage() {
             };
 
             setHistoryTrips((prev) => {
-              const updated = [newHistoryItem, ...prev];
+              const updated = [newHistoryItem, ...prev.filter((p) => p.id !== newHistoryItem.id)];
               if (typeof window !== 'undefined') {
                 try {
                   const userKey = getUserTripHistoryKey();

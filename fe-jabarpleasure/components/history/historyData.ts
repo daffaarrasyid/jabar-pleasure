@@ -1,6 +1,9 @@
 export interface DestinationItem {
   id: string;
   name: string;
+  category?: string;
+  lat?: number;
+  lng?: number;
   time: string;
   status: string;
   photoCount: number;
@@ -25,6 +28,9 @@ export interface TripItem {
   duration: string;
   dateRange: string;
   location: string;
+  originName?: string;
+  originLat?: number;
+  originLng?: number;
   completedDate: string;
   stats: {
     destinations: number;
