@@ -19,10 +19,14 @@ import TripShowcaseScreen from '@/components/history/TripShowcaseScreen';
 import { TripItem, DestinationItem } from '@/components/history/historyData';
 import Toast from '@/components/ui/Toast';
 import DestinationDetailModal, { DestinationDetailData } from '@/components/ui/DestinationDetailModal';
-import { createItinerary, deleteItinerary } from '@/lib/api';
+import { createItinerary, updateItinerary, deleteItinerary } from '@/lib/api';
 import { getAuthToken, removeAuthToken, getUserTripHistoryKey } from '@/lib/auth';
 import { getStoredUserLocation } from '@/lib/locationStorage';
 import { fetchRoadRoute } from '@/lib/routing';
+import {
+  mapItineraryItemsToDestinationOptions,
+  mapWaypointsToDestinationOptions,
+} from '@/lib/wishlistSeed';
 
 export default function MapPage() {
   const router = useRouter();
@@ -89,6 +93,7 @@ export default function MapPage() {
 
   // Active itinerary & Multi-step form state
   const [activeItinerary, setActiveItinerary] = useState<any>(null);
+  const [editingItineraryId, setEditingItineraryId] = useState<number | string | null>(null);
   const [tripStartTime, setTripStartTime] = useState<string>('');
   const [formDeparture, setFormDeparture] = useState<{
     name: string;
@@ -264,6 +269,7 @@ export default function MapPage() {
               });
               setFormDestinations(selectedDestinations);
               setActiveItinerary(null);
+              setEditingItineraryId(null);
               setCurrentScreen('destination-selection');
             } else {
               setCurrentScreen('departure-location');
@@ -298,10 +304,27 @@ export default function MapPage() {
           onWishlistClick={() => setCurrentScreen('wishlist')}
           onCreatePlan={() => {
             setActiveItinerary(null);
+            setEditingItineraryId(null);
+            setFormDestinations([]);
             setCurrentScreen('departure-location');
           }}
           onViewPlan={(plan) => {
-            setActiveItinerary(plan.rawItinerary || plan);
+            const raw = plan.rawItinerary;
+            setActiveItinerary(raw || plan);
+            setEditingItineraryId(raw?.id ?? plan.id ?? null);
+            const depName =
+              raw?.route_geojson?.properties?.departure_name ||
+              (raw as { departure_name?: string } | undefined)?.departure_name ||
+              formDeparture.name;
+            setFormDeparture({
+              name: depName,
+              address: depName,
+              lat: raw?.departure_lat ?? raw?.route_geojson?.properties?.departure_lat ?? formDeparture.lat,
+              lng: raw?.departure_lng ?? raw?.route_geojson?.properties?.departure_lng ?? formDeparture.lng,
+              regency: depName,
+              isGps: false,
+            });
+            setFormDestinations(mapItineraryItemsToDestinationOptions(raw));
             setCurrentScreen('itinerary-summary');
           }}
           wishlistCount={favoritCount}
@@ -309,6 +332,7 @@ export default function MapPage() {
       )}
       {currentScreen === 'departure-location' && (
         <DepartureLocationScreen
+          initialLocation={formDeparture}
           onBack={() => setCurrentScreen('itinerary')}
           onNavigateToHome={() => router.push('/home')}
           onNavigateToMap={() => setCurrentScreen('map')}
@@ -353,16 +377,37 @@ export default function MapPage() {
           planTitle={summaryTitle}
           waypoints={summaryWaypoints}
           onBack={() => setCurrentScreen(activeItinerary ? 'itinerary' : 'destination-selection')}
-          onEditDestinations={() => setCurrentScreen('destination-selection')}
-          onDeleteTrip={async () => {
+          onEditDestinations={(currentWaypoints) => {
+            const existingFromRaw = activeItinerary
+              ? mapItineraryItemsToDestinationOptions(activeItinerary)
+              : [];
+            const synced = mapWaypointsToDestinationOptions(
+              currentWaypoints,
+              existingFromRaw.length > 0 ? existingFromRaw : formDestinations
+            );
             if (activeItinerary?.id) {
+              setEditingItineraryId(activeItinerary.id);
+            }
+            setFormDeparture((prev) => ({
+              ...prev,
+              name: summaryOriginName,
+              lat: summaryOriginLat,
+              lng: summaryOriginLng,
+            }));
+            setFormDestinations(synced);
+            setCurrentScreen('destination-selection');
+          }}
+          onDeleteTrip={async () => {
+            const idToDelete = activeItinerary?.id || editingItineraryId;
+            if (idToDelete) {
               try {
-                await deleteItinerary(activeItinerary.id);
+                await deleteItinerary(idToDelete);
               } catch (e) {
                 console.warn('Failed to delete itinerary from API:', e);
               }
             }
             setActiveItinerary(null);
+            setEditingItineraryId(null);
             setFormDestinations([]);
             showToast('Rencana perjalanan berhasil dihapus', 'info');
             setCurrentScreen('itinerary');
@@ -404,15 +449,21 @@ export default function MapPage() {
                   console.warn('Failed calculating OSRM road route:', routeErr);
                 }
 
-                const created = await createItinerary({
+                const payload = {
                   title: customTitle || summaryTitle,
                   departure_lat: formDeparture.lat || -6.595,
                   departure_lng: formDeparture.lng || 106.7972,
                   departure_name: formDeparture.name,
                   route_geojson: routeGeojson,
                   destinations: destIds.length > 0 ? destIds : [1],
-                });
-                setActiveItinerary(created);
+                };
+                const saved = editingItineraryId
+                  ? await updateItinerary(editingItineraryId, payload)
+                  : await createItinerary(payload);
+                if (saved) {
+                  setActiveItinerary(saved);
+                }
+                setEditingItineraryId(null);
               } catch (e) {
                 console.warn('Save trip error:', e);
               }

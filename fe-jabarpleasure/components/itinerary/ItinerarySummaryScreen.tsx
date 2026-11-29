@@ -35,6 +35,7 @@ export interface RouteWaypoint {
   orderNumber?: number;
   lat?: number;
   lng?: number;
+  image?: string;
 }
 
 interface ItinerarySummaryScreenProps {
@@ -45,7 +46,7 @@ interface ItinerarySummaryScreenProps {
   waypoints?: RouteWaypoint[];
   isAlreadySaved?: boolean;
   onBack?: () => void;
-  onEditDestinations?: () => void;
+  onEditDestinations?: (currentWaypoints: RouteWaypoint[]) => void;
   onDeleteTrip?: () => void;
   onSaveTrip?: (title: string, waypoints: RouteWaypoint[], totalKm?: number) => void;
   onStartTrip?: (waypoints?: RouteWaypoint[]) => void;
@@ -417,7 +418,7 @@ export default function ItinerarySummaryScreen({
           {/* Edit Destinasi (kembali ke seleksi destinasi tanpa mereset yang sudah dipilih) */}
           <button
             type="button"
-            onClick={onEditDestinations || onBack}
+            onClick={() => (onEditDestinations ? onEditDestinations(routeList) : onBack?.())}
             className="py-2.5 px-3 bg-white hover:bg-gray-50 border border-[#4941EC] text-[#4941EC] font-semibold text-xs rounded-xl flex items-center justify-center transition-colors cursor-pointer shadow-2xs"
           >
             <span>Edit destinasi</span>

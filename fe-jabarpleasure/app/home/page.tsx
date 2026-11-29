@@ -20,9 +20,13 @@ import { TripItem, DestinationItem } from '@/components/history/historyData';
 import Toast from '@/components/ui/Toast';
 import DestinationDetailModal, { DestinationDetailData } from '@/components/ui/DestinationDetailModal';
 import { getAuthToken, removeAuthToken, getUserTripHistoryKey } from '@/lib/auth';
-import { createItinerary, deleteItinerary, getWishlists } from '@/lib/api';
+import { createItinerary, updateItinerary, deleteItinerary, getWishlists } from '@/lib/api';
 import { getStoredUserLocation } from '@/lib/locationStorage';
 import { fetchRoadRoute } from '@/lib/routing';
+import {
+  mapItineraryItemsToDestinationOptions,
+  mapWaypointsToDestinationOptions,
+} from '@/lib/wishlistSeed';
 
 type HomeScreenState =
   | 'home'
@@ -124,6 +128,8 @@ function HomeContent() {
     regency: 'Bogor',
   });
   const [activeItinerary, setActiveItinerary] = useState<any>(null);
+  const [editingItineraryId, setEditingItineraryId] = useState<number | string | null>(null);
+  const [draftTitle, setDraftTitle] = useState<string>('');
   const [formDestinations, setFormDestinations] = useState<any[]>([]);
   const [historyTrips, setHistoryTrips] = useState<TripItem[]>([]);
 
@@ -211,6 +217,7 @@ function HomeContent() {
 
   const homePlanTitle =
     activeItinerary?.title ||
+    draftTitle ||
     (formDestinations.length > 0
       ? `Trip Seru di ${selectedOrigin}`
       : 'Sehari di Bogor');
@@ -336,9 +343,15 @@ function HomeContent() {
               });
               setFormDestinations(selectedDestinations);
               setActiveItinerary(null);
+              setEditingItineraryId(null);
+              setDraftTitle('');
               setPreviousScreen('wishlist');
               setCurrentScreen('destination-selection');
             } else {
+              setActiveItinerary(null);
+              setEditingItineraryId(null);
+              setDraftTitle('');
+              setFormDestinations([]);
               setPreviousScreen('wishlist');
               setCurrentScreen('departure-location');
             }
@@ -401,11 +414,30 @@ function HomeContent() {
           }}
           onCreatePlan={() => {
             setActiveItinerary(null);
+            setEditingItineraryId(null);
+            setDraftTitle('');
+            setFormDestinations([]);
             setPreviousScreen('itinerary');
             setCurrentScreen('departure-location');
           }}
           onViewPlan={(plan: SavedItinerary) => {
-            setActiveItinerary(plan.rawItinerary || plan);
+            const raw = plan.rawItinerary;
+            setActiveItinerary(raw || plan);
+            setEditingItineraryId(raw?.id ?? plan.id ?? null);
+            setDraftTitle(raw?.title || plan.title || '');
+            const depName =
+              raw?.route_geojson?.properties?.departure_name ||
+              (raw as { departure_name?: string } | undefined)?.departure_name ||
+              selectedOrigin;
+            setSelectedOrigin(depName);
+            setSelectedDepartureLoc({
+              name: depName,
+              address: depName,
+              lat: raw?.departure_lat ?? raw?.route_geojson?.properties?.departure_lat ?? selectedDepartureLoc.lat,
+              lng: raw?.departure_lng ?? raw?.route_geojson?.properties?.departure_lng ?? selectedDepartureLoc.lng,
+              regency: depName,
+            });
+            setFormDestinations(mapItineraryItemsToDestinationOptions(raw));
             setPreviousScreen('itinerary');
             setCurrentScreen('itinerary-summary');
           }}
@@ -416,6 +448,7 @@ function HomeContent() {
       {/* 6. Titik Keberangkatan */}
       {currentScreen === 'departure-location' && (
         <DepartureLocationScreen
+          initialLocation={selectedDepartureLoc}
           onBack={() => setCurrentScreen('itinerary')}
           onNavigateToHome={() => setCurrentScreen('home')}
           onNavigateToMap={() => router.push('/map')}
@@ -479,16 +512,40 @@ function HomeContent() {
           planTitle={homePlanTitle}
           waypoints={homeWaypoints}
           onBack={() => setCurrentScreen(activeItinerary ? 'itinerary' : 'destination-selection')}
-          onEditDestinations={() => setCurrentScreen('destination-selection')}
-          onDeleteTrip={async () => {
+          onEditDestinations={(currentWaypoints) => {
+            const existingFromRaw = activeItinerary
+              ? mapItineraryItemsToDestinationOptions(activeItinerary)
+              : [];
+            const synced = mapWaypointsToDestinationOptions(
+              currentWaypoints,
+              existingFromRaw.length > 0 ? existingFromRaw : formDestinations
+            );
             if (activeItinerary?.id) {
+              setEditingItineraryId(activeItinerary.id);
+              if (activeItinerary.title) setDraftTitle(activeItinerary.title);
+            }
+            setSelectedOrigin(homeOriginName);
+            setSelectedDepartureLoc((prev) => ({
+              ...prev,
+              name: homeOriginName,
+              lat: homeOriginLat,
+              lng: homeOriginLng,
+            }));
+            setFormDestinations(synced);
+            setCurrentScreen('destination-selection');
+          }}
+          onDeleteTrip={async () => {
+            const idToDelete = activeItinerary?.id || editingItineraryId;
+            if (idToDelete) {
               try {
-                await deleteItinerary(activeItinerary.id);
+                await deleteItinerary(idToDelete);
               } catch (e) {
                 console.warn('Failed to delete itinerary:', e);
               }
             }
             setActiveItinerary(null);
+            setEditingItineraryId(null);
+            setDraftTitle('');
             setFormDestinations([]);
             showToast('Rencana perjalanan berhasil dihapus', 'info');
             setCurrentScreen('itinerary');
@@ -530,15 +587,21 @@ function HomeContent() {
                   console.warn('Failed calculating OSRM road route:', routeErr);
                 }
 
-                const created = await createItinerary({
+                const payload = {
                   title: customTitle || homePlanTitle,
                   departure_lat: homeOriginLat,
                   departure_lng: homeOriginLng,
                   departure_name: homeOriginName,
                   route_geojson: routeGeojson,
                   destinations: destIds.length > 0 ? destIds : [1],
-                });
-                setActiveItinerary(created);
+                };
+                const saved = editingItineraryId
+                  ? await updateItinerary(editingItineraryId, payload)
+                  : await createItinerary(payload);
+                if (saved) {
+                  setActiveItinerary(saved);
+                }
+                setEditingItineraryId(null);
               } catch (e) {
                 console.warn('Save trip error:', e);
               }
