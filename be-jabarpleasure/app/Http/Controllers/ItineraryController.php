@@ -289,12 +289,18 @@ class ItineraryController extends Controller
             ], 404);
         }
 
-        // Fetch user journal media for this itinerary
+        // Fetch user journal media for this itinerary (supporting multiple check-ins per destination)
         $journalMediaMap = [];
-        $checkIns = CheckIn::where('itinerary_id', $itinerary->id)->pluck('id', 'destination_id')->toArray();
-        if (!empty($checkIns)) {
-            $mediaRecords = JournalMedia::whereIn('check_in_id', array_values($checkIns))->get();
-            $checkInToDest = array_flip($checkIns);
+        $checkIns = CheckIn::where('itinerary_id', $itinerary->id)->get(['id', 'destination_id']);
+        $checkInToDest = [];
+        foreach ($checkIns as $ci) {
+            $checkInToDest[$ci->id] = $ci->destination_id;
+        }
+
+        if (!empty($checkInToDest)) {
+            $mediaRecords = JournalMedia::whereIn('check_in_id', array_keys($checkInToDest))
+                ->orderBy('created_at', 'asc')
+                ->get();
             foreach ($mediaRecords as $media) {
                 $destId = $checkInToDest[$media->check_in_id] ?? null;
                 if ($destId) {
@@ -304,6 +310,47 @@ class ItineraryController extends Controller
                         'url' => $media->url,
                         'caption' => $media->caption ?: '',
                     ];
+                }
+            }
+        }
+
+        // Fallback: include user's unlinked journal media (itinerary_id is null) for destinations in this trip
+        $tripDestIds = ($itinerary->items ?? collect())
+            ->pluck('destination_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+        $missingMediaDestIds = array_values(array_filter(
+            $tripDestIds,
+            fn($dId) => empty($journalMediaMap[$dId])
+        ));
+
+        if (!empty($missingMediaDestIds) && $itinerary->user_id) {
+            $fallbackCheckIns = CheckIn::where('user_id', $itinerary->user_id)
+                ->whereNull('itinerary_id')
+                ->whereIn('destination_id', $missingMediaDestIds)
+                ->get(['id', 'destination_id']);
+
+            $fallbackMap = [];
+            foreach ($fallbackCheckIns as $ci) {
+                $fallbackMap[$ci->id] = $ci->destination_id;
+            }
+
+            if (!empty($fallbackMap)) {
+                $fallbackMedia = JournalMedia::whereIn('check_in_id', array_keys($fallbackMap))
+                    ->orderBy('created_at', 'asc')
+                    ->get();
+                foreach ($fallbackMedia as $media) {
+                    $destId = $fallbackMap[$media->check_in_id] ?? null;
+                    if ($destId) {
+                        $journalMediaMap[$destId][] = [
+                            'id' => (string) $media->id,
+                            'type' => $media->media_type === 'video' ? 'video' : 'image',
+                            'url' => $media->url,
+                            'caption' => $media->caption ?: '',
+                        ];
+                    }
                 }
             }
         }

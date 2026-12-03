@@ -4,7 +4,7 @@ import React, { useEffect, useState, useSyncExternalStore, useCallback } from 'r
 import { useRouter } from 'next/navigation';
 import { Construction, LogOut, Loader2 } from 'lucide-react';
 import AdminNavbar from '@/components/admin/AdminNavbar';
-import AdminSidebar, { AdminMenuTab } from '@/components/admin/AdminSidebar';
+import AdminSidebar, { AdminMenuTab, AdminSidebarBadges } from '@/components/admin/AdminSidebar';
 import AdminOverview from '@/components/admin/AdminOverview';
 import AdminPoiManagement from '@/components/admin/AdminPoiManagement';
 import AdminSubmissionManagement from '@/components/admin/AdminSubmissionManagement';
@@ -47,7 +47,13 @@ export default function AdminDashboardPage() {
   const [activeTab, setActiveTab] = useState<AdminMenuTab>('overview');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
-  const [pendingCount, setPendingCount] = useState<number>(0);
+  const [adminBadges, setAdminBadges] = useState<AdminSidebarBadges>({
+    pendingSubmissions: 0,
+    unreadFeedback: 0,
+    totalPoi: 0,
+    totalUsers: 0,
+    totalMedia: 0,
+  });
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
@@ -88,20 +94,31 @@ export default function AdminDashboardPage() {
     enabled: true,
   });
 
-  const refreshPendingCount = useCallback(() => {
+  const refreshAdminBadges = useCallback(() => {
     getAdminOverviewMetrics()
       .then((metrics) => {
-        if (metrics?.kpi?.pending_submissions?.value !== undefined) {
-          setPendingCount(metrics.kpi.pending_submissions.value);
-        }
+        if (!metrics) return;
+        setAdminBadges({
+          pendingSubmissions:
+            metrics.badges?.pending_submissions ??
+            metrics.kpi?.pending_submissions?.value ??
+            0,
+          unreadFeedback:
+            metrics.badges?.unread_feedback ??
+            metrics.kpi?.new_feedback?.unread_count ??
+            0,
+          totalPoi: metrics.badges?.total_poi ?? metrics.kpi?.total_poi?.value ?? 0,
+          totalUsers: metrics.badges?.total_users ?? metrics.kpi?.total_users?.value ?? 0,
+          totalMedia: metrics.badges?.total_media ?? 0,
+        });
       })
       .catch(() => null);
   }, []);
 
-  // Fetch pending count for notification badge
+  // Fetch dynamic badge counts on mount and whenever switching tabs
   useEffect(() => {
-    refreshPendingCount();
-  }, [refreshPendingCount]);
+    refreshAdminBadges();
+  }, [refreshAdminBadges, activeTab]);
 
   // Window scroll listener ensures navbar sticky activation regardless of page height
   useEffect(() => {
@@ -119,6 +136,7 @@ export default function AdminDashboardPage() {
       <AdminSidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        badges={adminBadges}
         isOpenMobile={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
@@ -129,22 +147,26 @@ export default function AdminDashboardPage() {
           {/* Top Floating Sticky Admin Navbar */}
           <AdminNavbar
             adminName={adminName}
-            pendingCount={pendingCount}
+            pendingCount={adminBadges.pendingSubmissions ?? 0}
+            unreadFeedbackCount={adminBadges.unreadFeedback ?? 0}
             onLogout={() => setShowLogoutConfirm(true)}
             onToggleSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
             onOpenPending={() => setActiveTab('pengajuan')}
+            onOpenFeedback={() => setActiveTab('saran')}
             isScrolled={isScrolled}
           />
 
           {/* Tab Content */}
           {activeTab === 'overview' && (
-            <AdminOverview onSubmissionsChanged={refreshPendingCount} />
+            <AdminOverview onSubmissionsChanged={refreshAdminBadges} />
           )}
           {activeTab === 'poi' && <AdminPoiManagement />}
           {activeTab === 'pengajuan' && (
-            <AdminSubmissionManagement onSubmissionsChanged={refreshPendingCount} />
+            <AdminSubmissionManagement onSubmissionsChanged={refreshAdminBadges} />
           )}
-          {activeTab === 'saran' && <AdminFeedbackManagement />}
+          {activeTab === 'saran' && (
+            <AdminFeedbackManagement onFeedbacksChanged={refreshAdminBadges} />
+          )}
           {activeTab === 'akun' && <AdminUserManagement />}
           {activeTab === 'moderasi' && <AdminMediaModeration />}
           {activeTab !== 'overview' &&

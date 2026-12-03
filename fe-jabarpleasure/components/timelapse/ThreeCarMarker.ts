@@ -76,6 +76,7 @@ export class ThreeCarMarker implements CarMarkerInstance {
         canvas: this.canvas,
         alpha: true,
         antialias: true,
+        preserveDrawingBuffer: true,
         powerPreference: 'high-performance',
       });
       this.renderer.setSize(this.canvas.width, this.canvas.height, false);
@@ -407,6 +408,10 @@ export class ThreeCarMarker implements CarMarkerInstance {
   /**
    * Clean up WebGL resources
    */
+  public getCanvas(): HTMLCanvasElement {
+    return this.canvas;
+  }
+
   public dispose(): void {
     this.isDisposed = true;
     try {

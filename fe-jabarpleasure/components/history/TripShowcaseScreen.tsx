@@ -246,16 +246,24 @@ export default function TripShowcaseScreen({
               Pratinjau
             </div>
 
-            {/* Top-Right Disabled Unduh Timelapse Pill with Coming Soon Badge */}
+            {/* Top-Right Active Unduh Timelapse Pill */}
             <button
               type="button"
-              disabled
-              aria-disabled="true"
-              title="Fitur ekspor video timelapse (.mp4) segera hadir"
-              className="absolute top-3 right-3 bg-black/60 backdrop-blur-xs px-2.5 py-1 rounded-full flex items-center gap-1.5 text-white/60 text-[10px] font-semibold cursor-not-allowed z-10 border border-white/15"
+              onClick={() => {
+                if (typeof window !== 'undefined') {
+                  try {
+                    sessionStorage.setItem('jp_active_timelapse_trip', JSON.stringify(trip));
+                  } catch {
+                    // ignore
+                  }
+                }
+                router.push(`/history/${trip.id || 'latest'}/timelapse?autodownload=1`);
+              }}
+              aria-label="Unduh Video Timelapse"
+              className="absolute top-3 right-3 bg-[#4941EC]/90 hover:bg-[#3D35D9] active:scale-95 backdrop-blur-xs px-3 py-1.5 rounded-full flex items-center gap-1.5 text-white text-[10px] font-semibold cursor-pointer z-10 border border-white/25 shadow-md transition-all"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Coming Soon</span>
+              <span>Unduh Timelapse</span>
             </button>
 
             {/* Center Play/Pause Button */}

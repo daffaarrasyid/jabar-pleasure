@@ -843,9 +843,17 @@ export interface AdminOverviewMetrics {
     };
     new_feedback: {
       value: number;
+      unread_count?: number;
       display_value: string;
       trend_label: string;
     };
+  };
+  badges?: {
+    pending_submissions: number;
+    unread_feedback: number;
+    total_poi: number;
+    total_users: number;
+    total_media: number;
   };
   category_trends: Array<{
     id: number;

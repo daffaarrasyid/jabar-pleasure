@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { Suspense, useEffect, useState, useCallback } from 'react';
 import dynamic from 'next/dynamic';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   ApiDestination,
   fetchApi,
@@ -217,13 +217,33 @@ function alignBackendStopsWithHistory(
 
   const alignedStops: TimelapseStop[] = [];
   for (const histDest of localTrip.destinations) {
+    const localMedia = (histDest.photos || [])
+      .filter((p) => Boolean(p?.url))
+      .map((p, idx) => ({
+        id: `${histDest.id}-local-${idx}`,
+        type: (p.isVideo ? 'video' : 'image') as 'image' | 'video',
+        url: p.url,
+        caption: p.caption || '',
+      }));
+
     const matched =
       backendDestStops.find((s) => String(s.id) === String(histDest.id)) ||
       backendDestStops.find(
         (s) => s.name.trim().toLowerCase() === histDest.name.trim().toLowerCase()
       );
     if (matched) {
-      alignedStops.push(matched);
+      const mergedMedia = [...(matched.media || [])];
+      const existingUrls = new Set(mergedMedia.map((m) => m.url));
+      for (const lm of localMedia) {
+        if (!existingUrls.has(lm.url)) {
+          mergedMedia.push(lm);
+          existingUrls.add(lm.url);
+        }
+      }
+      alignedStops.push({
+        ...matched,
+        media: mergedMedia,
+      });
     } else {
       const hLat = toCoord(histDest.lat);
       const hLng = toCoord(histDest.lng);
@@ -234,7 +254,7 @@ function alignBackendStopsWithHistory(
           category: histDest.category || 'Wisata Jawa Barat',
           coordinates: [hLng, hLat],
           is_start_point: false,
-          media: [],
+          media: localMedia,
         });
       }
     }
@@ -260,10 +280,12 @@ function alignBackendStopsWithHistory(
   };
 }
 
-export default function TripTimelapsePage() {
+function TripTimelapseContent() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const tripId = params?.id as string;
+  const autoStartDownload = searchParams?.get('autodownload') === '1';
 
   const [timelapseData, setTimelapseData] = useState<TimelapseData | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -387,7 +409,16 @@ export default function TripTimelapsePage() {
       <Timelapse3DPlayer
         data={timelapseData}
         onBack={handleBack}
+        autoStartDownload={autoStartDownload}
       />
     </div>
+  );
+}
+
+export default function TripTimelapsePage() {
+  return (
+    <Suspense fallback={<TimelapseSkeleton />}>
+      <TripTimelapseContent />
+    </Suspense>
   );
 }

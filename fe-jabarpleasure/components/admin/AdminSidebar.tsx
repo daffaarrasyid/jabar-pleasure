@@ -21,17 +21,32 @@ export type AdminMenuTab =
   | 'akun'
   | 'moderasi';
 
+export interface AdminSidebarBadges {
+  pendingSubmissions?: number;
+  unreadFeedback?: number;
+  totalPoi?: number;
+  totalUsers?: number;
+  totalMedia?: number;
+}
+
 interface AdminSidebarProps {
   activeTab?: AdminMenuTab;
   onSelectTab?: (tab: AdminMenuTab) => void;
+  badges?: AdminSidebarBadges;
   isOpenMobile?: boolean;
   onCloseMobile?: () => void;
   className?: string;
 }
 
+function formatBadgeCount(count?: number): string | null {
+  if (!count || count <= 0) return null;
+  return count > 99 ? '99+' : String(count);
+}
+
 export default function AdminSidebar({
   activeTab = 'overview',
   onSelectTab,
+  badges,
   isOpenMobile = false,
   onCloseMobile,
   className = '',
@@ -44,33 +59,37 @@ export default function AdminSidebar({
       id: 'overview' as AdminMenuTab,
       label: 'Overview & Analitik',
       icon: TrendingUp,
+      badge: null as string | null,
     },
     {
       id: 'poi' as AdminMenuTab,
       label: 'POI Destinasi',
       icon: MapPin,
+      badge: null as string | null,
     },
     {
       id: 'pengajuan' as AdminMenuTab,
       label: 'Pengajuan Lokasi',
       icon: CheckCircle2,
-      badge: 3,
+      badge: formatBadgeCount(badges?.pendingSubmissions),
     },
     {
       id: 'saran' as AdminMenuTab,
       label: 'Saran & Masukan',
       icon: MessageSquare,
-      badge: 5,
+      badge: formatBadgeCount(badges?.unreadFeedback),
     },
     {
       id: 'akun' as AdminMenuTab,
       label: 'Manajemen Akun',
       icon: Users,
+      badge: null as string | null,
     },
     {
       id: 'moderasi' as AdminMenuTab,
       label: 'Moderasi Media',
       icon: FolderArchive,
+      badge: null as string | null,
     },
   ];
 

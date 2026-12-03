@@ -33,6 +33,8 @@ export default function TimelapseFloatingCard({
 }: TimelapseFloatingCardProps) {
   const [timeLeft, setTimeLeft] = useState(autoAdvanceSeconds);
   const [isPaused, setIsPaused] = useState(false);
+  const [activeMediaIdx, setActiveMediaIdx] = useState(0);
+  const [failedMediaUrls, setFailedMediaUrls] = useState<Record<string, boolean>>({});
   const onAdvanceRef = useRef(onAdvance);
 
   useEffect(() => {
@@ -44,7 +46,23 @@ export default function TimelapseFloatingCard({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setTimeLeft(autoAdvanceSeconds);
     setIsPaused(false);
+    setActiveMediaIdx(0);
+    setFailedMediaUrls({});
   }, [stop, autoAdvanceSeconds]);
+
+  // Cycle through multiple user-uploaded destination photos while the popup is visible
+  const validMediaList = React.useMemo(() => {
+    if (!stop || !Array.isArray(stop.media)) return [];
+    return stop.media.filter((m) => m && m.url && !failedMediaUrls[m.url]);
+  }, [stop, failedMediaUrls]);
+
+  useEffect(() => {
+    if (!stop || isPaused || validMediaList.length <= 1) return;
+    const cycleTimer = setInterval(() => {
+      setActiveMediaIdx((prev) => (prev + 1) % validMediaList.length);
+    }, 2000);
+    return () => clearInterval(cycleTimer);
+  }, [stop, isPaused, validMediaList.length]);
 
   useEffect(() => {
     if (!stop || isPaused) return;
@@ -65,8 +83,9 @@ export default function TimelapseFloatingCard({
 
   if (!stop) return null;
 
-  const hasMedia = Array.isArray(stop.media) && stop.media.length > 0;
-  const firstMedia = hasMedia ? stop.media[0] : null;
+  const hasMedia = validMediaList.length > 0;
+  const safeMediaIdx = hasMedia ? activeMediaIdx % validMediaList.length : 0;
+  const activeMedia = hasMedia ? validMediaList[safeMediaIdx] : null;
   const totalDestinations = Math.max(1, totalStops - 1);
   const displayStopNum = stopIndex > 0 ? stopIndex : 1;
 
@@ -112,10 +131,10 @@ export default function TimelapseFloatingCard({
         >
           {/* Main Floating Card Container */}
           <div className="relative bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_18px_42px_rgba(0,0,0,0.38)] border border-white/60 overflow-hidden flex flex-col">
-          {/* Top Banner (Photo or Compact Icon Header) */}
-          {hasMedia ? (
-            <div className="relative w-full h-28 bg-gray-900 overflow-hidden">
-              {firstMedia?.type === 'video' ? (
+          {/* Top Banner (User Destination Documentation Photo/Video or Compact Icon Header) */}
+          {hasMedia && activeMedia ? (
+            <div className="relative w-full h-32 bg-gray-900 overflow-hidden">
+              {activeMedia.type === 'video' ? (
                 <div className="relative w-full h-full flex items-center justify-center bg-gray-950 text-white">
                   <PlayCircle className="w-10 h-10 text-[#60CE9F] drop-shadow-md" />
                   <span className="absolute bottom-2 left-2 text-[10px] bg-black/60 px-2 py-0.5 rounded text-white font-semibold">
@@ -124,9 +143,13 @@ export default function TimelapseFloatingCard({
                 </div>
               ) : (
                 <Image
-                  src={firstMedia?.url || '/tugu-kujang.jpg'}
-                  alt={stop.name}
+                  src={activeMedia.url}
+                  alt={activeMedia.caption || stop.name}
                   fill
+                  unoptimized
+                  onError={() => {
+                    setFailedMediaUrls((prev) => ({ ...prev, [activeMedia.url]: true }));
+                  }}
                   className="object-cover"
                   sizes="320px"
                   priority
@@ -140,17 +163,43 @@ export default function TimelapseFloatingCard({
               <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between">
                 <span className="bg-black/60 backdrop-blur-xs text-white text-[10px] font-semibold px-2 py-0.5 rounded-md flex items-center gap-1">
                   <Camera className="w-3 h-3 text-[#60CE9F]" />
-                  <span>{stop.media.length} media</span>
+                  <span>
+                    {validMediaList.length > 1
+                      ? `${safeMediaIdx + 1}/${validMediaList.length} dokumentasi`
+                      : '1 dokumentasi'}
+                  </span>
                 </span>
                 <span className="bg-[#4941EC]/90 text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
                   Stop {displayStopNum}/{totalDestinations}
                 </span>
               </div>
 
+              {/* Multi-photo indicator dots */}
+              {validMediaList.length > 1 && (
+                <div className="absolute bottom-2 right-2.5 flex items-center gap-1 z-10">
+                  {validMediaList.slice(0, 5).map((m, idx) => (
+                    <button
+                      key={m.id || idx}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveMediaIdx(idx);
+                      }}
+                      aria-label={`Lihat dokumentasi ${idx + 1}`}
+                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                        idx === safeMediaIdx
+                          ? 'w-4 bg-[#60CE9F]'
+                          : 'w-1.5 bg-white/60 hover:bg-white'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+
               {/* Caption Preview */}
-              {firstMedia?.caption && (
-                <p className="absolute bottom-2 left-3 right-3 text-[11px] text-white/95 font-medium truncate drop-shadow-md">
-                  &ldquo;{firstMedia.caption}&rdquo;
+              {activeMedia.caption && (
+                <p className="absolute bottom-2 left-3 right-14 text-[11px] text-white/95 font-medium truncate drop-shadow-md">
+                  &ldquo;{activeMedia.caption}&rdquo;
                 </p>
               )}
             </div>

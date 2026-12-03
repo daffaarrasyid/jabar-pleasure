@@ -228,16 +228,21 @@ export default function TripDetailScreen({
             </button>
             <button
               type="button"
-              disabled
-              aria-disabled="true"
-              title="Ekspor video timelapse (.mp4) segera hadir. Gunakan pemutar 3D Flyover di samping untuk melihat animasi rute."
-              className="min-h-[48px] px-3.5 py-2 shrink-0 rounded-xl bg-gray-100 border border-gray-200 text-gray-400 flex items-center justify-center gap-2 cursor-not-allowed opacity-85"
+              onClick={() => {
+                if (typeof window !== 'undefined') {
+                  try {
+                    sessionStorage.setItem('jp_active_timelapse_trip', JSON.stringify(currentTrip));
+                  } catch {
+                    // ignore
+                  }
+                }
+                router.push(`/history/${currentTrip.id || 'latest'}/timelapse?autodownload=1`);
+              }}
+              aria-label="Unduh Video Timelapse"
+              className="min-h-[48px] px-3.5 py-2 shrink-0 rounded-xl bg-white hover:bg-[#EEF0FF] active:scale-[0.99] border border-[#4941EC]/25 text-[#4941EC] flex items-center justify-center gap-2 transition-all cursor-pointer shadow-2xs"
             >
               <Download className="w-4 h-4 shrink-0" />
               <span className="text-xs font-semibold">Unduh Timelapse</span>
-              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold">
-                Coming Soon
-              </span>
             </button>
           </div>
         </div>

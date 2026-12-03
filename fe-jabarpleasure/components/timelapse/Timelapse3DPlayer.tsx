@@ -26,8 +26,17 @@ import {
   Pause,
   FastForward,
   Compass,
+  Download,
+  Square,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import { TimelapseData, TimelapseStop } from '@/lib/api';
+import {
+  TimelapseVideoRecorder,
+  isTimelapseRecordingSupported,
+} from '@/lib/timelapseRecorder';
 import { WEST_JAVA_BOUNDARY_GEOJSON } from './westJavaBoundary';
 import TimelapseFloatingCard from './TimelapseFloatingCard';
 import TimelapseCelebration from './TimelapseCelebration';
@@ -50,6 +59,7 @@ export type TimelapseStage =
 interface Timelapse3DPlayerProps {
   data: TimelapseData;
   onBack?: () => void;
+  autoStartDownload?: boolean;
   className?: string;
 }
 
@@ -75,6 +85,7 @@ function normalizeAngle(deg: number): number {
 export default function Timelapse3DPlayer({
   data,
   onBack,
+  autoStartDownload = false,
   className = '',
 }: Timelapse3DPlayerProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -111,6 +122,25 @@ export default function Timelapse3DPlayer({
   const [pinScreenPos, setPinScreenPos] = useState<{ x: number; y: number } | null>(null);
   const [containerBounds, setContainerBounds] = useState<{ width: number; height: number } | null>(null);
   const [isMapLoaded, setIsMapLoaded] = useState<boolean>(false);
+
+  // Video Recording States & Refs
+  const recorderRef = useRef<TimelapseVideoRecorder | null>(null);
+  const carCoordRef = useRef<[number, number] | null>(null);
+  const visitedStopIndicesRef = useRef<number[]>([]);
+  const stageRef = useRef<TimelapseStage>('INTRO_JABAR');
+  const activeStopRef = useRef<TimelapseStop | null>(null);
+  const autoDownloadTriggeredRef = useRef<boolean>(false);
+  const [recordingStatus, setRecordingStatus] = useState<'idle' | 'preparing' | 'recording' | 'saving'>('idle');
+  const [recordingProgress, setRecordingProgress] = useState<number>(0);
+  const [recordingNotice, setRecordingNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    stageRef.current = stage;
+  }, [stage]);
+
+  useEffect(() => {
+    activeStopRef.current = activeStop;
+  }, [activeStop]);
 
   // Total km for celebration
   const totalDistanceKm = React.useMemo(() => {
@@ -172,6 +202,9 @@ export default function Timelapse3DPlayer({
       bearing: 0,
       attributionControl: false,
       maxPitch: 75,
+      canvasContextAttributes: {
+        preserveDrawingBuffer: true,
+      },
     });
 
     mapRef.current = map;
@@ -433,6 +466,7 @@ export default function Timelapse3DPlayer({
       data.route_polyline?.coordinates?.[0] || data.stops[0]?.coordinates || [106.7972, -6.5950];
 
     // Add 3D Car Marker to map at start position
+    carCoordRef.current = startCoord;
     if (map && carMarkerRef.current) {
       carMarkerRef.current
         .setLngLat(startCoord)
@@ -473,6 +507,9 @@ export default function Timelapse3DPlayer({
         pendingArrivalRef.current = null;
 
         const stop = data.stops[stopIdx];
+        if (!visitedStopIndicesRef.current.includes(stopIdx)) {
+          visitedStopIndicesRef.current = [...visitedStopIndicesRef.current, stopIdx];
+        }
         setCurrentStopIndex(stopIdx);
         setActiveStop(stop || null);
         setStage('DESTINATION_ARRIVED');
@@ -630,6 +667,7 @@ export default function Timelapse3DPlayer({
       camZoomRef.current += (targetZoom - camZoomRef.current) * 0.05;
 
       // Update 3D car position, rotation, corner banking & wheel spin
+      carCoordRef.current = currentCoord;
       if (carMarkerRef.current) {
         carMarkerRef.current.setLngLat(currentCoord);
         carMarkerRef.current.setRotation(currentBearingRef.current);
@@ -735,6 +773,8 @@ export default function Timelapse3DPlayer({
   const handleReplay = useCallback(() => {
     distanceProgressRef.current = 0;
     currentStopIndexRef.current = 0;
+    visitedStopIndicesRef.current = [];
+    carCoordRef.current = null;
     pendingArrivalRef.current = null;
     pendingFinishRef.current = false;
     currentBearingRef.current = 0;
@@ -812,6 +852,153 @@ export default function Timelapse3DPlayer({
     speedMultiplierRef.current = nextSpeed;
   };
 
+  /**
+   * Video Recording Controls (Offscreen 2D Canvas Compositor + MediaRecorder)
+   */
+  const handleCancelRecording = useCallback(() => {
+    if (recorderRef.current) {
+      recorderRef.current.cancel();
+      recorderRef.current = null;
+    }
+    setRecordingStatus('idle');
+    setRecordingProgress(0);
+  }, []);
+
+  const handleStartRecording = useCallback(
+    async (shouldReplayFromStart = true) => {
+      if (recordingStatus !== 'idle') return;
+      const map = mapRef.current;
+      if (!map || !isMapLoaded) {
+        setRecordingNotice({
+          type: 'error',
+          text: 'Peta 3D masih dimuat. Tunggu sebentar lalu coba lagi.',
+        });
+        return;
+      }
+
+      if (!isTimelapseRecordingSupported()) {
+        setRecordingNotice({
+          type: 'error',
+          text: 'Browser Anda tidak mendukung perekaman video otomatis. Gunakan Chrome, Edge, atau Safari terbaru.',
+        });
+        return;
+      }
+
+      setRecordingNotice(null);
+      setRecordingStatus('preparing');
+      setRecordingProgress(0);
+
+      try {
+        const recorder = new TimelapseVideoRecorder({
+          map,
+          getCarCanvas: () => threeCarRef.current?.getCanvas() ?? null,
+          getFrameState: () => {
+            const totalLen = Math.max(0.1, totalRouteLengthKmRef.current);
+            const ratio = Math.max(0, Math.min(1, distanceProgressRef.current / totalLen));
+            return {
+              title: data.title || '3D Timelapse Perjalanan',
+              phase: stageRef.current,
+              stops: data.stops,
+              visitedStopIndices: visitedStopIndicesRef.current,
+              activeStopIndex: currentStopIndexRef.current,
+              activeArrivalStop: activeStopRef.current,
+              carCoord: carCoordRef.current,
+              progressRatio: stageRef.current === 'FINISH_CELEBRATION' ? 1 : ratio,
+            };
+          },
+          width: 720,
+          height: 1280,
+          fps: 30,
+        });
+
+        recorderRef.current = recorder;
+        await recorder.start();
+        setRecordingStatus('recording');
+
+        // Ensure playback runs unpaused from the beginning if triggered mid-trip or after finish
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+        if (shouldReplayFromStart && stageRef.current !== 'INTRO_JABAR') {
+          handleReplay();
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Gagal memulai perekaman video timelapse.';
+        setRecordingNotice({ type: 'error', text: msg });
+        setRecordingStatus('idle');
+        recorderRef.current = null;
+      }
+    },
+    [recordingStatus, isMapLoaded, data.title, data.stops, handleReplay]
+  );
+
+  // Auto-trigger recording when opened with ?autodownload=1
+  useEffect(() => {
+    if (!autoStartDownload || !isMapLoaded || autoDownloadTriggeredRef.current) return;
+    autoDownloadTriggeredRef.current = true;
+    const timer = setTimeout(() => {
+      void handleStartRecording(false);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [autoStartDownload, isMapLoaded, handleStartRecording]);
+
+  // Update recording progress percentage while recording
+  useEffect(() => {
+    if (recordingStatus !== 'recording') return;
+    const interval = setInterval(() => {
+      const totalLen = Math.max(0.1, totalRouteLengthKmRef.current);
+      const pct =
+        stageRef.current === 'FINISH_CELEBRATION'
+          ? 100
+          : Math.min(99, Math.round((distanceProgressRef.current / totalLen) * 100));
+      setRecordingProgress(pct);
+    }, 250);
+    return () => clearInterval(interval);
+  }, [recordingStatus]);
+
+  // Automatically finalize & download video once the trip reaches FINISH_CELEBRATION
+  useEffect(() => {
+    if (stage !== 'FINISH_CELEBRATION' || recordingStatus !== 'recording') return;
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+
+    const timer = setTimeout(async () => {
+      setRecordingStatus('saving');
+      setRecordingProgress(100);
+      try {
+        const result = await recorder.stopAndDownload(data.title || 'timelapse-jabar');
+        setRecordingNotice({
+          type: 'success',
+          text: `Video berhasil diunduh (${result.filename}).`,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Gagal menyimpan file video timelapse.';
+        setRecordingNotice({ type: 'error', text: msg });
+      } finally {
+        recorderRef.current = null;
+        setRecordingStatus('idle');
+      }
+    }, 1400);
+
+    return () => clearTimeout(timer);
+  }, [stage, recordingStatus, data.title]);
+
+  // Clean up any active recorder on unmount
+  useEffect(() => {
+    return () => {
+      if (recorderRef.current) {
+        recorderRef.current.cancel();
+        recorderRef.current = null;
+      }
+    };
+  }, []);
+
+  // Auto-dismiss recording notification after 5 seconds
+  useEffect(() => {
+    if (!recordingNotice) return;
+    const timer = setTimeout(() => setRecordingNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [recordingNotice]);
+
   return (
     <div className={`relative w-full h-full min-h-screen bg-[#0B0F19] overflow-hidden ${className}`}>
       {/* 3D MapLibre Canvas Container */}
@@ -847,17 +1034,114 @@ export default function Timelapse3DPlayer({
           </h1>
         </div>
 
-        {/* Speed Multiplier Pill (Min 48x48px Touch Target) */}
-        <button
-          type="button"
-          onClick={handleToggleSpeed}
-          aria-label="Kecepatan Animasi"
-          className="min-w-[48px] h-12 px-3 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 backdrop-blur-md border border-white/20 text-white flex items-center justify-center gap-1 font-mono text-xs font-bold shadow-lg transition-all cursor-pointer"
-        >
-          <FastForward className="w-3.5 h-3.5 text-[#60CE9F]" />
-          <span>{speedMultiplier}x</span>
-        </button>
+        {/* Right Controls: Download Video + Speed Multiplier Pill (Min 48x48px Touch Targets) */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (recordingStatus === 'recording') {
+                handleCancelRecording();
+              } else if (recordingStatus === 'idle') {
+                void handleStartRecording(true);
+              }
+            }}
+            disabled={recordingStatus === 'preparing' || recordingStatus === 'saving'}
+            aria-label={recordingStatus === 'recording' ? 'Batalkan Rekaman Video' : 'Unduh Video Timelapse'}
+            title={recordingStatus === 'recording' ? 'Batalkan perekaman' : 'Rekam & Unduh Video Timelapse'}
+            className={`w-12 h-12 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg transition-all cursor-pointer active:scale-95 ${
+              recordingStatus === 'recording'
+                ? 'bg-rose-500/90 hover:bg-rose-600 border-rose-300/60 text-white'
+                : 'bg-[#4941EC]/90 hover:bg-[#3D35D9] border-white/25 text-white'
+            } disabled:opacity-60 disabled:cursor-wait`}
+          >
+            {recordingStatus === 'preparing' || recordingStatus === 'saving' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : recordingStatus === 'recording' ? (
+              <Square className="w-4 h-4 fill-white" />
+            ) : (
+              <Download className="w-4 h-4 stroke-[2.2]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleSpeed}
+            aria-label="Kecepatan Animasi"
+            className="min-w-[48px] h-12 px-3 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 backdrop-blur-md border border-white/20 text-white flex items-center justify-center gap-1 font-mono text-xs font-bold shadow-lg transition-all cursor-pointer"
+          >
+            <FastForward className="w-3.5 h-3.5 text-[#60CE9F]" />
+            <span>{speedMultiplier}x</span>
+          </button>
+        </div>
       </div>
+
+      {/* Recording Progress Overlay Banner */}
+      <AnimatePresence>
+        {(recordingStatus === 'preparing' ||
+          recordingStatus === 'recording' ||
+          recordingStatus === 'saving') && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            className="absolute top-[74px] left-1/2 -translate-x-1/2 z-40 w-[calc(100%-32px)] max-w-[360px] select-none"
+          >
+            <div className="bg-[#0F172A]/90 backdrop-blur-md border border-white/20 rounded-2xl px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-white truncate">
+                    {recordingStatus === 'preparing'
+                      ? 'Menyiapkan foto & perekam...'
+                      : recordingStatus === 'saving'
+                      ? 'Menyimpan file video...'
+                      : `Merekam Video Timelapse (${recordingProgress}%)`}
+                  </p>
+                  <p className="text-[10px] text-white/65 truncate">
+                    Video akan terunduh otomatis saat perjalanan selesai
+                  </p>
+                </div>
+              </div>
+              {recordingStatus === 'recording' && (
+                <button
+                  type="button"
+                  onClick={handleCancelRecording}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[10px] font-semibold shrink-0 cursor-pointer transition-colors"
+                >
+                  Batal
+                </button>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Download Completion / Error Notice Toast */}
+      <AnimatePresence>
+        {recordingNotice && (
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            className="absolute bottom-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-32px)] max-w-[360px] select-none"
+          >
+            <div
+              className={`rounded-2xl px-3.5 py-2.5 shadow-xl backdrop-blur-md border flex items-center gap-2.5 text-xs font-medium ${
+                recordingNotice.type === 'success'
+                  ? 'bg-emerald-950/90 border-emerald-400/40 text-emerald-100'
+                  : 'bg-rose-950/90 border-rose-400/40 text-rose-100'
+              }`}
+            >
+              {recordingNotice.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-[#60CE9F] shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              )}
+              <span className="leading-snug">{recordingNotice.text}</span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Floating Center Badge for ZOOM_CITY */}
       <AnimatePresence>
@@ -886,7 +1170,7 @@ export default function Timelapse3DPlayer({
           screenPos={pinScreenPos}
           containerBounds={containerBounds}
           onAdvance={handleAdvanceFromStop}
-          autoAdvanceSeconds={5}
+          autoAdvanceSeconds={recordingStatus === 'recording' ? 2 : 5}
         />
       )}
 

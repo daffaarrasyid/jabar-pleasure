@@ -140,7 +140,13 @@ function getPageNumbers(currentPage: number, totalPages: number): (number | stri
   return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
 }
 
-export default function AdminFeedbackManagement() {
+interface AdminFeedbackManagementProps {
+  onFeedbacksChanged?: () => void;
+}
+
+export default function AdminFeedbackManagement({
+  onFeedbacksChanged,
+}: AdminFeedbackManagementProps = {}) {
   const [feedbackList, setFeedbackList] = useState<UserFeedback[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -374,6 +380,7 @@ export default function AdminFeedbackManagement() {
     );
     setLastAction({ type: 'update', item: previousItem });
     setSelectedFeedback(null);
+    onFeedbacksChanged?.();
     showToast(`Tanggapan & status saran dari ${updatedItem.submitterName} berhasil disimpan.`);
   };
 
@@ -392,6 +399,7 @@ export default function AdminFeedbackManagement() {
     setFeedbackList((prev) => prev.filter((f) => f.id !== id));
     setSelectedFeedback(null);
     setConfirmDeleteId(null);
+    onFeedbacksChanged?.();
     showToast(`Pesan masukan dari ${target.submitterName} telah dihapus.`);
   };
 

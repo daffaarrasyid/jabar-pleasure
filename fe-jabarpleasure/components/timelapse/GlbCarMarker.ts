@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 export interface CarMarkerInstance {
   readonly domElement: HTMLDivElement;
+  getCanvas(): HTMLCanvasElement;
   setScale(scale: number): void;
   spawnFromBelow(onComplete?: () => void): void;
   update(bearing: number, deltaSeconds: number, isMoving: boolean): void;
@@ -78,6 +79,7 @@ export class GlbCarMarker implements CarMarkerInstance {
         canvas: this.canvas,
         alpha: true,
         antialias: true,
+        preserveDrawingBuffer: true,
         powerPreference: 'high-performance',
       });
       this.renderer.setSize(this.canvas.width, this.canvas.height, false);
@@ -326,6 +328,10 @@ export class GlbCarMarker implements CarMarkerInstance {
   /**
    * Clean up WebGL resources
    */
+  public getCanvas(): HTMLCanvasElement {
+    return this.canvas;
+  }
+
   public dispose(): void {
     this.isDisposed = true;
     try {

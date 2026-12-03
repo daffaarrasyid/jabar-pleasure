@@ -8,6 +8,7 @@ use App\Models\Destination;
 use App\Models\Feedback;
 use App\Models\Itinerary;
 use App\Models\ItineraryItem;
+use App\Models\JournalMedia;
 use App\Models\PoiSubmission;
 use App\Models\RegencyCity;
 use App\Models\User;
@@ -40,8 +41,10 @@ class AdminDashboardController extends Controller
         $startOfWeek = now()->startOfWeek();
         $newUsersThisWeek = User::where('created_at', '>=', $startOfWeek)->count();
 
-        // 4. Feedback / Community suggestions count
+        // 4. Feedback / Community suggestions & media counts
         $totalFeedback = Feedback::count();
+        $unreadFeedback = Feedback::where('status', 'unread')->count();
+        $totalMedia = JournalMedia::count();
 
         // 5. Category breakdown & click trends (from destinations or user behavior)
         $categories = Category::all();
@@ -176,7 +179,7 @@ class AdminDashboardController extends Controller
                     'total_poi' => [
                         'value' => $totalPoi,
                         'display_value' => number_format($totalPoi, 0, ',', '.'),
-                        'trend_delta' => $newPoiThisMonth > 0 ? $newPoiThisMonth : 24,
+                        'trend_delta' => $newPoiThisMonth,
                         'trend_label' => 'POI terverifikasi bulan ini',
                     ],
                     'pending_submissions' => [
@@ -187,14 +190,24 @@ class AdminDashboardController extends Controller
                     'total_users' => [
                         'value' => $totalUsers,
                         'display_value' => number_format($totalUsers, 0, ',', '.'),
-                        'trend_delta' => $newUsersThisWeek > 0 ? $newUsersThisWeek : 12,
+                        'trend_delta' => $newUsersThisWeek,
                         'trend_label' => 'pengguna baru minggu ini',
                     ],
                     'new_feedback' => [
                         'value' => $totalFeedback,
+                        'unread_count' => $unreadFeedback,
                         'display_value' => (string) $totalFeedback,
-                        'trend_label' => 'ulasan & catatan kurasi',
+                        'trend_label' => $unreadFeedback > 0
+                            ? "{$unreadFeedback} belum dibaca"
+                            : 'semua masukan telah ditinjau',
                     ],
+                ],
+                'badges' => [
+                    'pending_submissions' => $pendingSubmissions,
+                    'unread_feedback' => $unreadFeedback,
+                    'total_poi' => $totalPoi,
+                    'total_users' => $totalUsers,
+                    'total_media' => $totalMedia,
                 ],
                 'category_trends' => $categoryBreakdown,
                 'top_spatial_regions' => $topSpatialRegions,
