@@ -92,11 +92,15 @@ class JournalMediaController extends Controller
         $targetDestId = $destination ? $destination->id : (Destination::value('id') ?? 1);
 
         // Validate itinerary_id for PostgreSQL foreign key (check_ins.itinerary_id is bigint)
+        // Normalize optional "trip-" prefix sent by frontend history items
         $validItineraryId = null;
-        if ($itineraryId && is_numeric($itineraryId)) {
-            $exists = Itinerary::where('id', (int) $itineraryId)->exists();
+        $normalizedItineraryId = is_string($itineraryId)
+            ? preg_replace('/^trip-/i', '', trim($itineraryId))
+            : $itineraryId;
+        if ($normalizedItineraryId && is_numeric($normalizedItineraryId)) {
+            $exists = Itinerary::where('id', (int) $normalizedItineraryId)->exists();
             if ($exists) {
-                $validItineraryId = (int) $itineraryId;
+                $validItineraryId = (int) $normalizedItineraryId;
             }
         }
 
