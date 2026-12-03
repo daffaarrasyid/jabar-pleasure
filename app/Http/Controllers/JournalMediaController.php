@@ -124,6 +124,7 @@ class JournalMediaController extends Controller
         $bucket = config('services.supabase.bucket', 'destinations');
 
         $publicUrl = "{$supabaseUrl}/storage/v1/object/public/{$bucket}/{$storagePath}";
+        $persistedFilePath = $storagePath;
 
         if ($supabaseKey) {
             try {
@@ -140,19 +141,22 @@ class JournalMediaController extends Controller
 
                 if ($response->failed()) {
                     Log::warning('Supabase storage upload returned error: ' . $response->body());
-                    // Fallback to storing locally if Supabase upload failed
-                    $file->storeAs("public/journals/{$itinTag}", $filename);
-                    $publicUrl = asset("storage/journals/{$itinTag}/{$filename}");
+                    // Fallback to storing locally on the public disk if Supabase upload failed
+                    $file->storeAs("journals/{$itinTag}", $filename, 'public');
+                    $publicUrl = "/storage/journals/{$itinTag}/{$filename}";
+                    $persistedFilePath = $publicUrl;
                 }
             } catch (\Throwable $e) {
                 Log::error('Supabase storage upload exception: ' . $e->getMessage());
-                $file->storeAs("public/journals/{$itinTag}", $filename);
-                $publicUrl = asset("storage/journals/{$itinTag}/{$filename}");
+                $file->storeAs("journals/{$itinTag}", $filename, 'public');
+                $publicUrl = "/storage/journals/{$itinTag}/{$filename}";
+                $persistedFilePath = $publicUrl;
             }
         } else {
-            // Local fallback if SUPABASE_KEY is missing
-            $file->storeAs("public/journals/{$itinTag}", $filename);
-            $publicUrl = asset("storage/journals/{$itinTag}/{$filename}");
+            // Local fallback on the public disk if SUPABASE_KEY is missing
+            $file->storeAs("journals/{$itinTag}", $filename, 'public');
+            $publicUrl = "/storage/journals/{$itinTag}/{$filename}";
+            $persistedFilePath = $publicUrl;
         }
 
         // Find or create CheckIn record safely without invalid bigint cast
@@ -182,7 +186,7 @@ class JournalMediaController extends Controller
         // Create JournalMedia entry
         $journalMedia = JournalMedia::create([
             'check_in_id' => $checkIn->id,
-            'file_path' => $storagePath,
+            'file_path' => $persistedFilePath,
             'media_type' => $mediaType,
             'file_size_kb' => $fileSizeKb,
             'caption' => $request->input('caption'),
