@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import FloatingActiveTripWidget from '@/components/itinerary/FloatingActiveTripWidget';
 
 interface MobileShellProps {
   children: React.ReactNode;
@@ -266,6 +267,7 @@ export default function MobileShell({
       >
         <div className="w-full h-full flex-1 flex flex-col relative overflow-hidden">
           {children}
+          <FloatingActiveTripWidget activeScreen={activeScreen} />
         </div>
       </div>
     </div>

@@ -1,10 +1,15 @@
 'use client';
 
 import React, { useEffect, useMemo } from 'react';
-import { MapContainer, TileLayer, Marker, Circle, Polyline, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Circle, Polyline, Polygon, useMap } from 'react-leaflet';
 import { Locate } from 'lucide-react';
 import L from '@/lib/leafletSetup';
+import { WEST_JAVA_BOUNDARY_GEOJSON } from '@/components/timelapse/westJavaBoundary';
 import 'leaflet/dist/leaflet.css';
+
+// Convert GeoJSON [lng, lat] coordinates to Leaflet [lat, lng] positions
+const WEST_JAVA_BOUNDARY_POSITIONS: [number, number][] =
+  WEST_JAVA_BOUNDARY_GEOJSON.geometry.coordinates[0].map(([lng, lat]) => [lat, lng]);
 
 export interface MarkerData {
   id: string;
@@ -125,6 +130,20 @@ export default function WebGisMap({
         />
 
         <MapViewUpdater center={center} zoom={zoom} />
+
+        {/* West Java Province Administrative Boundary Outline (Stroke only, no fill) */}
+        <Polygon
+          positions={WEST_JAVA_BOUNDARY_POSITIONS}
+          interactive={false}
+          pathOptions={{
+            color: '#4941EC',
+            weight: 2.5,
+            opacity: 0.75,
+            dashArray: '8, 6',
+            fill: false,
+            fillOpacity: 0,
+          }}
+        />
 
         {/* Internal Route Polyline (Rencana Perjalanan) */}
         {routeCoordinates && routeCoordinates.length >= 2 && (

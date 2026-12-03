@@ -15,6 +15,10 @@ import GpsStatusAlert, {
   classifyGeolocationError,
   GpsErrorKind,
 } from '@/components/common/GpsStatusAlert';
+import {
+  notifyActiveTripUpdated,
+  RESUME_ACTIVE_TRIP_EVENT,
+} from '@/components/itinerary/FloatingActiveTripWidget';
 import { useGpsPolicy } from '@/hooks/useGpsPolicy';
 import { createItinerary, updateItinerary, deleteItinerary, completeItinerary } from '@/lib/api';
 import { fetchRoadRoute } from '@/lib/routing';
@@ -77,23 +81,48 @@ export default function RencanaPage() {
       } catch (e) {
         console.warn('Error reading trip history from storage:', e);
       }
+      try {
+        const savedActiveTrip = localStorage.getItem(getUserActiveTripKey());
+        if (savedActiveTrip) {
+          const parsedTrip = JSON.parse(savedActiveTrip) as ActiveTripData;
+          setActiveTrip(parsedTrip);
+          if (
+            parsedTrip &&
+            parsedTrip.status !== 'completed' &&
+            new URLSearchParams(window.location.search).get('resume') === '1'
+          ) {
+            setCurrentScreen('active-trip');
+          }
+        }
+      } catch (e) {
+        console.warn('Failed to parse active trip from storage:', e);
+      }
     };
     loadData();
+
+    const handleResumeEvent = () => {
+      try {
+        const raw = localStorage.getItem(getUserActiveTripKey());
+        if (raw) {
+          const parsedTrip = JSON.parse(raw) as ActiveTripData;
+          if (parsedTrip && parsedTrip.status !== 'completed') {
+            setActiveTrip(parsedTrip);
+            setCurrentScreen('active-trip');
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener(RESUME_ACTIVE_TRIP_EVENT, handleResumeEvent);
+    return () => {
+      window.removeEventListener(RESUME_ACTIVE_TRIP_EVENT, handleResumeEvent);
+    };
   }, []);
 
   const [activeItinerary, setActiveItinerary] = useState<any>(null);
   const [editingItineraryId, setEditingItineraryId] = useState<number | string | null>(null);
-  const [activeTrip, setActiveTrip] = useState<ActiveTripData | null>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem(getUserActiveTripKey());
-        if (saved) return JSON.parse(saved);
-      } catch (e) {
-        console.warn('Failed to parse active trip from storage:', e);
-      }
-    }
-    return null;
-  });
+  const [activeTrip, setActiveTrip] = useState<ActiveTripData | null>(null);
   const [draftTitle, setDraftTitle] = useState<string>('');
   const [tripStartTime, setTripStartTime] = useState<string>('');
   const [formDeparture, setFormDeparture] = useState<{
@@ -241,6 +270,31 @@ export default function RencanaPage() {
       : 'Sehari di Bogor');
 
   const launchActiveTrip = async (activeWaypoints?: RouteWaypoint[]) => {
+    // Enforce single active trip rule: block starting a new trip while another trip is still in progress
+    let existingInProgress: ActiveTripData | null =
+      activeTrip && activeTrip.status !== 'completed' ? activeTrip : null;
+    if (!existingInProgress && typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(getUserActiveTripKey());
+        if (raw) {
+          const parsed = JSON.parse(raw) as ActiveTripData;
+          if (parsed && parsed.status !== 'completed') {
+            existingInProgress = parsed;
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (existingInProgress) {
+      showToast(
+        `Perjalanan "${existingInProgress.title}" masih berlangsung. Selesaikan perjalanan aktif terlebih dahulu sebelum memulai perjalanan baru.`,
+        'error'
+      );
+      return;
+    }
+
     const finalWaypoints =
       activeWaypoints && activeWaypoints.length > 0
         ? activeWaypoints
@@ -265,6 +319,7 @@ export default function RencanaPage() {
       setActiveTrip(newActive);
       if (typeof window !== 'undefined') {
         localStorage.setItem(getUserActiveTripKey(), JSON.stringify(newActive));
+        notifyActiveTripUpdated();
       }
       showToast('Memulai perjalanan! Membuka panduan rute...', 'info');
       setCurrentScreen('active-trip');
@@ -324,6 +379,7 @@ export default function RencanaPage() {
         setActiveTrip(newActive);
         if (typeof window !== 'undefined') {
           localStorage.setItem(getUserActiveTripKey(), JSON.stringify(newActive));
+          notifyActiveTripUpdated();
         }
         setIsAcquiringStartGps(false);
         showToast('Titik awal GPS dikunci! Memulai perjalanan...', 'success');
@@ -345,7 +401,7 @@ export default function RencanaPage() {
   };
 
   return (
-    <MobileShell activeScreen="itinerary">
+    <MobileShell activeScreen={currentScreen}>
       {toast && (
         <Toast
           message={toast.message}
@@ -608,7 +664,8 @@ export default function RencanaPage() {
               if (!prev) return null;
               const updated: ActiveTripData = { ...prev, currentStopIndex: stopIndex };
               if (typeof window !== 'undefined') {
-                localStorage.setItem('jabarpleasure_active_trip', JSON.stringify(updated));
+                localStorage.setItem(getUserActiveTripKey(), JSON.stringify(updated));
+                notifyActiveTripUpdated();
               }
               return updated;
             });
@@ -621,6 +678,7 @@ export default function RencanaPage() {
               setDraftTitle('');
               if (typeof window !== 'undefined') {
                 localStorage.removeItem(getUserActiveTripKey());
+                notifyActiveTripUpdated();
               }
             }
             setCurrentScreen('itinerary');
@@ -734,6 +792,7 @@ export default function RencanaPage() {
             setActiveTrip((prev) => (prev ? { ...prev, status: 'completed' } : null));
             if (typeof window !== 'undefined') {
               localStorage.removeItem(getUserActiveTripKey());
+              notifyActiveTripUpdated();
             }
 
             showToast(`Perjalanan selesai (${count} destinasi) dan berhasil dipindahkan ke Riwayat!`, 'success');
