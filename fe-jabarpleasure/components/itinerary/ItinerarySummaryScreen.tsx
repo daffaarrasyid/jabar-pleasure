@@ -14,6 +14,7 @@ import {
 import AppHeader from '@/components/layout/AppHeader';
 import BottomNav, { NavTabId } from '@/components/layout/BottomNav';
 import { fetchOptimizedRoadRoute } from '@/lib/routing';
+import { useGpsPolicy } from '@/hooks/useGpsPolicy';
 
 const ItineraryRouteMap = dynamic(
   () => import('@/components/itinerary/ItineraryRouteMap'),
@@ -45,6 +46,7 @@ interface ItinerarySummaryScreenProps {
   originLng?: number;
   waypoints?: RouteWaypoint[];
   isAlreadySaved?: boolean;
+  strictGpsEnabled?: boolean;
   onBack?: () => void;
   onEditDestinations?: (currentWaypoints: RouteWaypoint[]) => void;
   onDeleteTrip?: () => void;
@@ -97,6 +99,7 @@ export default function ItinerarySummaryScreen({
   originLng = 106.7972,
   waypoints = DEFAULT_WAYPOINTS,
   isAlreadySaved = false,
+  strictGpsEnabled: strictGpsEnabledProp,
   onBack,
   onEditDestinations,
   onDeleteTrip,
@@ -111,6 +114,8 @@ export default function ItinerarySummaryScreen({
   wishlistCount = 0,
   className = '',
 }: ItinerarySummaryScreenProps) {
+  const { strictGpsEnabled: policyStrictGps } = useGpsPolicy();
+  const strictGpsEnabled = strictGpsEnabledProp ?? policyStrictGps;
   const [title, setTitle] = useState(planTitle);
   const [prevPlanTitle, setPrevPlanTitle] = useState(planTitle);
   if (planTitle !== prevPlanTitle) {
@@ -295,14 +300,29 @@ export default function ItinerarySummaryScreen({
           )}
         </div>
 
+        {/* Strict GPS info banner on Summary before trip starts */}
+        {strictGpsEnabled && (
+          <div className="mb-3 px-3.5 py-2.5 rounded-xl bg-[#EEF0FF] border border-[#4941EC]/20 text-[11px] text-[#3730A3] leading-relaxed">
+            <span className="font-bold">Mode Strict GPS Aktif:</span> Peta di bawah menampilkan jalur antar-destinasi. Titik awal (<em>start</em>) akan otomatis direkam dari GPS perangkat saat Anda menekan <span className="font-semibold">Mulai Perjalanan</span>.
+          </div>
+        )}
+
         {/* Real Leaflet WebGIS Map Component with OSRM Road Polyline (follows current routeList order) */}
         <div className="mb-4">
           <ItineraryRouteMap
-            origin={{
-              name: originName,
-              lat: originLat,
-              lng: originLng,
-            }}
+            origin={
+              strictGpsEnabled && routeList.length > 0
+                ? {
+                    name: routeList[0].name,
+                    lat: routeList[0].lat ?? originLat,
+                    lng: routeList[0].lng ?? originLng,
+                  }
+                : {
+                    name: originName,
+                    lat: originLat,
+                    lng: originLng,
+                  }
+            }
             waypoints={routeList}
             autoOptimize={false}
             onRouteCalculated={(dist) => {

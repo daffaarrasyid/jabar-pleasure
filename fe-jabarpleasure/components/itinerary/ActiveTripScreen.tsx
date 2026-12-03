@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import {
   ArrowLeft,
@@ -9,11 +9,39 @@ import {
   CheckCircle2,
   Check,
   AlertTriangle,
+  LocateFixed,
+  RefreshCw,
+  Loader2,
+  ShieldAlert,
 } from 'lucide-react';
 import AppHeader from '@/components/layout/AppHeader';
 import BottomNav, { NavTabId } from '@/components/layout/BottomNav';
+import GpsStatusAlert, {
+  classifyGeolocationError,
+  GpsErrorKind,
+} from '@/components/common/GpsStatusAlert';
 import { RouteWaypoint } from '@/components/itinerary/ItinerarySummaryScreen';
 import { fetchRoadRoute } from '@/lib/routing';
+import { submitDestinationCheckIn } from '@/lib/api';
+import { useGpsPolicy } from '@/hooks/useGpsPolicy';
+
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function formatDistanceMeters(meters: number): string {
+  if (meters >= 1000) {
+    return `${(meters / 1000).toFixed(2).replace('.', ',')} km`;
+  }
+  return `${Math.round(meters)} m`;
+}
 
 const ItineraryRouteMap = dynamic(
   () => import('@/components/itinerary/ItineraryRouteMap'),
@@ -28,6 +56,9 @@ const ItineraryRouteMap = dynamic(
 );
 
 interface ActiveTripScreenProps {
+  itineraryId?: number | string;
+  strictGpsEnabled?: boolean;
+  checkinRadiusMeters?: number;
   planTitle?: string;
   originName?: string;
   originLat?: number;
@@ -79,6 +110,9 @@ const DEFAULT_WAYPOINTS: RouteWaypoint[] = [
 ];
 
 export default function ActiveTripScreen({
+  itineraryId,
+  strictGpsEnabled: strictGpsEnabledProp,
+  checkinRadiusMeters: checkinRadiusMetersProp,
   planTitle = 'Sehari di Bogor',
   originName = 'Stasiun Bogor',
   originLat = -6.595,
@@ -99,9 +133,20 @@ export default function ActiveTripScreen({
   className = '',
 }: ActiveTripScreenProps) {
   // Current active destination index (0 = heading to stop 1, 1 = heading to stop 2, etc.)
+  const { strictGpsEnabled: policyStrictGps, checkinRadiusMeters: policyRadius } = useGpsPolicy();
+  const strictGpsEnabled = strictGpsEnabledProp ?? policyStrictGps;
+  const checkinRadiusMeters = checkinRadiusMetersProp ?? policyRadius;
+
   const [currentStopIndex, setCurrentStopIndex] = useState(initialStopIndex || 0);
   const [showEarlyFinishDialog, setShowEarlyFinishDialog] = useState(false);
   const [showCheckInDialog, setShowCheckInDialog] = useState(false);
+
+  // Strict GPS Live Geofence States
+  const [liveCoords, setLiveCoords] = useState<{ lat: number; lng: number; accuracy?: number } | null>(null);
+  const [gpsErrorKind, setGpsErrorKind] = useState<GpsErrorKind | null>(null);
+  const [isCheckingGps, setIsCheckingGps] = useState(false);
+  const [isSubmittingCheckIn, setIsSubmittingCheckIn] = useState(false);
+  const [checkInError, setCheckInError] = useState<string | null>(null);
 
   // Waktu mulai riil berbasis jam aktual jika tidak dispesifikasikan
   const [realStartTime] = useState<string>(() => {
@@ -116,6 +161,81 @@ export default function ActiveTripScreen({
 
   const currentStop = waypoints[currentStopIndex] || waypoints[waypoints.length - 1];
   const isAllCompleted = currentStopIndex >= waypoints.length;
+
+  const refreshLiveGps = useCallback(() => {
+    if (!strictGpsEnabled || isAllCompleted) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsErrorKind('unsupported');
+      setLiveCoords(null);
+      return;
+    }
+
+    setIsCheckingGps(true);
+    setCheckInError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLiveCoords({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+        });
+        setGpsErrorKind(null);
+        setIsCheckingGps(false);
+      },
+      (err) => {
+        setGpsErrorKind(classifyGeolocationError(err));
+        setIsCheckingGps(false);
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  }, [strictGpsEnabled, isAllCompleted]);
+
+  // Watch device GPS continuously when Strict GPS is enabled during an active trip
+  useEffect(() => {
+    if (!strictGpsEnabled || isAllCompleted) {
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setGpsErrorKind('unsupported');
+      return;
+    }
+
+    setIsCheckingGps(true);
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        setLiveCoords({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+        });
+        setGpsErrorKind(null);
+        setIsCheckingGps(false);
+      },
+      (err) => {
+        setGpsErrorKind(classifyGeolocationError(err));
+        setIsCheckingGps(false);
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 3000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [strictGpsEnabled, isAllCompleted]);
+
+  const stopLat = currentStop?.lat !== undefined && currentStop?.lat !== null ? Number(currentStop.lat) : NaN;
+  const stopLng = currentStop?.lng !== undefined && currentStop?.lng !== null ? Number(currentStop.lng) : NaN;
+  const liveDistanceMeters =
+    strictGpsEnabled &&
+    liveCoords &&
+    Number.isFinite(stopLat) &&
+    Number.isFinite(stopLng)
+      ? haversineMeters(liveCoords.lat, liveCoords.lng, stopLat, stopLng)
+      : null;
+
+  const isWithinCheckInRadius =
+    !strictGpsEnabled || (liveDistanceMeters !== null && liveDistanceMeters <= checkinRadiusMeters);
 
   // Hitung rute dan durasi riil untuk segmen yang sedang aktif
   useEffect(() => {
@@ -165,8 +285,60 @@ export default function ActiveTripScreen({
     }
   };
 
-  const handleConfirmCheckIn = () => {
+  const handleOpenCheckIn = () => {
+    setCheckInError(null);
+    if (strictGpsEnabled) {
+      if (gpsErrorKind) {
+        return;
+      }
+      if (!liveCoords) {
+        refreshLiveGps();
+        setCheckInError('Menunggu koordinat GPS perangkat Anda. Mohon tunggu sebentar lalu coba lagi.');
+        return;
+      }
+      if (liveDistanceMeters !== null && liveDistanceMeters > checkinRadiusMeters) {
+        setCheckInError(
+          `Posisi Anda masih ${formatDistanceMeters(liveDistanceMeters)} dari ${currentStop.name}. Dekati destinasi hingga dalam radius ${checkinRadiusMeters} m untuk check-in.`
+        );
+        return;
+      }
+    }
+    setShowCheckInDialog(true);
+  };
+
+  const handleConfirmCheckIn = async () => {
+    if (strictGpsEnabled) {
+      if (!liveCoords) {
+        setShowCheckInDialog(false);
+        setCheckInError('Koordinat GPS perangkat tidak ditemukan. Aktifkan GPS lalu coba lagi.');
+        return;
+      }
+      setIsSubmittingCheckIn(true);
+      setCheckInError(null);
+      try {
+        const res = await submitDestinationCheckIn({
+          destination_id: currentStop.id,
+          itinerary_id: itineraryId ?? null,
+          latitude: liveCoords.lat,
+          longitude: liveCoords.lng,
+          accuracy: liveCoords.accuracy ?? null,
+        });
+        if (!res.ok) {
+          setShowCheckInDialog(false);
+          setCheckInError(res.message);
+          return;
+        }
+      } catch {
+        setShowCheckInDialog(false);
+        setCheckInError('Gagal memverifikasi radius check-in dengan server. Periksa koneksi Anda.');
+        return;
+      } finally {
+        setIsSubmittingCheckIn(false);
+      }
+    }
+
     setShowCheckInDialog(false);
+    setCheckInError(null);
     const nextIndex = currentStopIndex + 1;
     setCurrentStopIndex(nextIndex);
     onProgressChange?.(nextIndex);
@@ -389,11 +561,85 @@ export default function ActiveTripScreen({
         <div className="flex flex-col gap-2 mt-2">
           {!isAllCompleted ? (
             <>
+              {/* Strict GPS Geofence Live Status & Alert */}
+              {strictGpsEnabled && (
+                <div className="mb-1 flex flex-col gap-2">
+                  {gpsErrorKind ? (
+                    <GpsStatusAlert
+                      kind={gpsErrorKind}
+                      contextLabel={`melakukan check-in di ${currentStop.name}`}
+                      onRetry={refreshLiveGps}
+                      isRetrying={isCheckingGps}
+                    />
+                  ) : (
+                    <div
+                      className={`rounded-2xl p-3 border flex items-center justify-between gap-2.5 ${
+                        isWithinCheckInRadius
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                            isWithinCheckInRadius
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-amber-100 text-amber-700'
+                          }`}
+                        >
+                          <LocateFixed className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[11px] font-bold">
+                              {liveDistanceMeters === null
+                                ? 'Mendeteksi jarak GPS...'
+                                : isWithinCheckInRadius
+                                ? 'Dalam Radius Check-In'
+                                : 'Di Luar Radius Check-In'}
+                            </span>
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-white/80">
+                              Maks. {checkinRadiusMeters} m
+                            </span>
+                          </div>
+                          <p className="text-[11px] opacity-85 truncate mt-0.5">
+                            {liveDistanceMeters === null
+                              ? 'Mengunci posisi GPS perangkat Anda...'
+                              : `Jarak ke ${currentStop.name}: ${formatDistanceMeters(liveDistanceMeters)}`}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={refreshLiveGps}
+                        disabled={isCheckingGps}
+                        aria-label="Perbarui posisi GPS"
+                        className="w-10 h-10 rounded-xl bg-white/85 hover:bg-white border border-black/5 flex items-center justify-center shrink-0 cursor-pointer transition-colors disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-4 h-4 ${isCheckingGps ? 'animate-spin' : ''}`} />
+                      </button>
+                    </div>
+                  )}
+
+                  {checkInError && (
+                    <div className="rounded-xl p-3 bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-medium flex items-start gap-2">
+                      <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span className="leading-relaxed">{checkInError}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Primary action: Check-in / Tiba di tujuan aktif */}
               <button
                 type="button"
-                onClick={() => setShowCheckInDialog(true)}
-                className="w-full py-3.5 bg-[#4941EC] hover:bg-[#3D35D9] active:scale-[0.99] text-white font-semibold text-xs sm:text-sm rounded-xl flex items-center justify-center shadow-md shadow-[#4941EC]/25 transition-all cursor-pointer"
+                onClick={handleOpenCheckIn}
+                disabled={strictGpsEnabled && (Boolean(gpsErrorKind) || !isWithinCheckInRadius)}
+                className={`w-full py-3.5 text-white font-semibold text-xs sm:text-sm rounded-xl flex items-center justify-center shadow-md transition-all ${
+                  strictGpsEnabled && (Boolean(gpsErrorKind) || !isWithinCheckInRadius)
+                    ? 'bg-gray-300 text-gray-500 shadow-none cursor-not-allowed'
+                    : 'bg-[#4941EC] hover:bg-[#3D35D9] active:scale-[0.99] shadow-[#4941EC]/25 cursor-pointer'
+                }`}
               >
                 <span>Tiba di {currentStop.name} (Tujuan {currentStopIndex + 1})</span>
               </button>
@@ -453,21 +699,32 @@ export default function ActiveTripScreen({
             <div className="grid grid-cols-2 gap-2 mt-2">
               <button
                 type="button"
+                disabled={isSubmittingCheckIn}
                 onClick={() => setShowCheckInDialog(false)}
-                className="py-2.5 px-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs transition-colors cursor-pointer"
+                className="py-2.5 px-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
               >
                 Batal
               </button>
               <button
                 type="button"
-                onClick={handleConfirmCheckIn}
-                className={`py-2.5 px-3 rounded-xl text-white font-semibold text-xs transition-colors cursor-pointer shadow-xs ${
+                disabled={isSubmittingCheckIn}
+                onClick={() => void handleConfirmCheckIn()}
+                className={`py-2.5 px-3 rounded-xl text-white font-semibold text-xs transition-colors cursor-pointer shadow-xs flex items-center justify-center gap-1.5 disabled:opacity-60 ${
                   currentStopIndex === waypoints.length - 1
                     ? 'bg-[#10B981] hover:bg-[#059669]'
                     : 'bg-[#4941EC] hover:bg-[#3D35D9]'
                 }`}
               >
-                {currentStopIndex === waypoints.length - 1 ? 'Ya, Selesaikan' : 'Ya, Check-in'}
+                {isSubmittingCheckIn ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Memverifikasi...</span>
+                  </>
+                ) : currentStopIndex === waypoints.length - 1 ? (
+                  'Ya, Selesaikan'
+                ) : (
+                  'Ya, Check-in'
+                )}
               </button>
             </div>
           </div>

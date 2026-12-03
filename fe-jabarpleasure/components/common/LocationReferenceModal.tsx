@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Compass, X, Locate, ChevronRight, MapPin } from 'lucide-react';
+import { Compass, X, Locate, ChevronRight, MapPin, ShieldCheck } from 'lucide-react';
+import { useGpsPolicy } from '@/hooks/useGpsPolicy';
+import GpsStatusAlert from '@/components/common/GpsStatusAlert';
 
 export const JABAR_PRESET_CITIES = [
   { name: 'Kota Bandung', lat: -6.9175, lng: 107.6191 },
@@ -38,11 +40,13 @@ export default function LocationReferenceModal({
   errorMessage,
 }: LocationReferenceModalProps) {
   const [manualInput, setManualInput] = useState<string>('');
+  const { strictGpsEnabled } = useGpsPolicy();
 
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (strictGpsEnabled) return;
     if (!manualInput.trim()) return;
     onManualAddressSubmit(manualInput.trim());
   };
@@ -116,12 +120,38 @@ export default function LocationReferenceModal({
 
         {/* GPS Error / Info Feedback */}
         {errorMessage && (
-          <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] leading-relaxed animate-in fade-in">
-            <span className="font-bold block mb-0.5">⚠️ Kendala Deteksi GPS:</span>
-            {errorMessage}
-          </div>
+          strictGpsEnabled ? (
+            <GpsStatusAlert
+              kind={
+                errorMessage.toLowerCase().includes('tolak') ||
+                errorMessage.toLowerCase().includes('izin')
+                  ? 'denied'
+                  : errorMessage.toLowerCase().includes('tidak mendukung')
+                  ? 'unsupported'
+                  : 'unavailable'
+              }
+              contextLabel="menentukan titik acuan lokasi"
+              onRetry={onSelectGps}
+            />
+          ) : (
+            <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] leading-relaxed animate-in fade-in">
+              <span className="font-bold block mb-0.5">⚠️ Kendala Deteksi GPS:</span>
+              {errorMessage}
+            </div>
+          )
         )}
 
+        {strictGpsEnabled ? (
+          <div className="p-3.5 rounded-2xl bg-[#EEF0FF] border border-[#4941EC]/20 flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-[#4941EC] shrink-0 mt-0.5" />
+            <div className="text-[11px] text-[#3730A3] leading-relaxed">
+              <span className="font-bold block">Mode Strict GPS Aktif</span>
+              Pemilihan lokasi manual dan kota preset sedang dinonaktifkan oleh Admin. Gunakan tombol{' '}
+              <span className="font-semibold">Gunakan Lokasi Saat Ini (GPS)</span> di atas untuk mendeteksi posisi perangkat Anda.
+            </div>
+          </div>
+        ) : (
+          <>
         {/* Divider */}
         <div className="relative flex items-center justify-center my-0.5">
           <div className="absolute inset-0 flex items-center">
@@ -195,6 +225,8 @@ export default function LocationReferenceModal({
             })}
           </div>
         </div>
+          </>
+        )}
       </div>
     </div>
   );

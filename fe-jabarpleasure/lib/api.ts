@@ -1563,4 +1563,134 @@ export function logUserBehavior(payload: UserBehaviorPayload): void {
   }
 }
 
+export interface GpsPolicyConfig {
+  strict_gps_enabled: boolean;
+  checkin_radius_meters: number;
+}
+
+export const DEFAULT_GPS_POLICY: GpsPolicyConfig = {
+  strict_gps_enabled: false,
+  checkin_radius_meters: 200,
+};
+
+/**
+ * Fetch global Strict GPS & check-in geofence policy configured by Admin.
+ * Falls back safely to strict_gps_enabled: false so existing behavior stays intact offline.
+ */
+export async function getGpsPolicy(): Promise<GpsPolicyConfig> {
+  try {
+    const res = await fetchApi<GpsPolicyConfig>('/settings/gps');
+    if (res?.data) {
+      return {
+        strict_gps_enabled: Boolean(res.data.strict_gps_enabled),
+        checkin_radius_meters:
+          typeof res.data.checkin_radius_meters === 'number' &&
+          Number.isFinite(res.data.checkin_radius_meters)
+            ? res.data.checkin_radius_meters
+            : 200,
+      };
+    }
+    return DEFAULT_GPS_POLICY;
+  } catch {
+    return DEFAULT_GPS_POLICY;
+  }
+}
+
+/**
+ * Update Strict GPS policy and check-in radius (Admin only).
+ */
+export async function updateAdminGpsPolicy(
+  payload: GpsPolicyConfig
+): Promise<{ status: string; message?: string; data: GpsPolicyConfig }> {
+  const body = JSON.stringify({
+    strict_gps_enabled: Boolean(payload.strict_gps_enabled),
+    checkin_radius_meters: Math.round(payload.checkin_radius_meters),
+  });
+
+  try {
+    const res = await fetchApi<GpsPolicyConfig>('/admin/settings/gps', {
+      method: 'PUT',
+      body,
+    });
+    return {
+      status: res.status || 'success',
+      message: res.message,
+      data: res.data || payload,
+    };
+  } catch (err) {
+    if (!shouldFallbackToPublic(err)) throw err;
+    const res = await fetchApi<GpsPolicyConfig>('/admin/settings/gps-public', {
+      method: 'PUT',
+      body,
+    });
+    return {
+      status: res.status || 'success',
+      message: res.message,
+      data: res.data || payload,
+    };
+  }
+}
+
+export interface CheckInSubmitPayload {
+  destination_id: number | string;
+  itinerary_id?: number | string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  accuracy?: number | null;
+  is_synced_from_offline?: boolean;
+}
+
+export interface CheckInSubmitResult {
+  ok: boolean;
+  code?: string;
+  message: string;
+  distance_meters?: number;
+  allowed_radius_meters?: number;
+  strict_gps_enabled?: boolean;
+}
+
+/**
+ * Submit a destination check-in to backend with PostGIS geofence validation when Strict GPS is enabled.
+ */
+export async function submitDestinationCheckIn(
+  payload: CheckInSubmitPayload
+): Promise<CheckInSubmitResult> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const response = await fetch('/api/check-ins', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+
+  const json = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    return {
+      ok: false,
+      code: json?.code,
+      message: json?.message || 'Gagal melakukan check-in destinasi.',
+      distance_meters: json?.data?.distance_meters,
+      allowed_radius_meters: json?.data?.allowed_radius_meters,
+      strict_gps_enabled: json?.data?.strict_gps_enabled,
+    };
+  }
+
+  return {
+    ok: true,
+    message: json?.message || 'Check-in berhasil dicatat.',
+    distance_meters: json?.data?.distance_meters,
+    allowed_radius_meters: json?.data?.allowed_radius_meters,
+    strict_gps_enabled: json?.data?.strict_gps_enabled,
+  };
+}
+
+
 

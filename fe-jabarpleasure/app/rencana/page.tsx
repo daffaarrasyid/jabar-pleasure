@@ -11,6 +11,11 @@ import SavedPlanScreen from '@/components/itinerary/SavedPlanScreen';
 import ActiveTripScreen from '@/components/itinerary/ActiveTripScreen';
 import { TripItem } from '@/components/history/historyData';
 import Toast from '@/components/ui/Toast';
+import GpsStatusAlert, {
+  classifyGeolocationError,
+  GpsErrorKind,
+} from '@/components/common/GpsStatusAlert';
+import { useGpsPolicy } from '@/hooks/useGpsPolicy';
 import { createItinerary, updateItinerary, deleteItinerary, completeItinerary } from '@/lib/api';
 import { fetchRoadRoute } from '@/lib/routing';
 import { getAuthToken, removeAuthToken, getUserTripHistoryKey, getUserActiveTripKey } from '@/lib/auth';
@@ -107,6 +112,12 @@ export default function RencanaPage() {
     isGps: false,
   });
   const [formDestinations, setFormDestinations] = useState<any[]>([]);
+  const { strictGpsEnabled, checkinRadiusMeters } = useGpsPolicy();
+  const [isAcquiringStartGps, setIsAcquiringStartGps] = useState(false);
+  const [startTripGpsError, setStartTripGpsError] = useState<{
+    kind: GpsErrorKind;
+    pendingWaypoints?: RouteWaypoint[];
+  } | null>(null);
 
   // Deteksi draft rencana perjalanan dari halaman Map atau seed destinasi dari Wishlist
   useEffect(() => {
@@ -229,6 +240,110 @@ export default function RencanaPage() {
       ? `Trip Seru di ${formDeparture.name}`
       : 'Sehari di Bogor');
 
+  const launchActiveTrip = async (activeWaypoints?: RouteWaypoint[]) => {
+    const finalWaypoints =
+      activeWaypoints && activeWaypoints.length > 0
+        ? activeWaypoints
+        : summaryWaypoints || [];
+
+    const now = new Date();
+    const timeStr = `${now.getHours().toString().padStart(2, '0')}.${now.getMinutes().toString().padStart(2, '0')} WIB`;
+
+    if (!strictGpsEnabled) {
+      setTripStartTime(timeStr);
+      const newActive: ActiveTripData = {
+        itineraryId: activeItinerary?.id,
+        title: summaryTitle,
+        originName: summaryOriginName,
+        originLat: summaryOriginLat,
+        originLng: summaryOriginLng,
+        startTime: timeStr,
+        waypoints: finalWaypoints,
+        currentStopIndex: 0,
+        status: 'in_progress',
+      };
+      setActiveTrip(newActive);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(getUserActiveTripKey(), JSON.stringify(newActive));
+      }
+      showToast('Memulai perjalanan! Membuka panduan rute...', 'info');
+      setCurrentScreen('active-trip');
+      return;
+    }
+
+    // Strict GPS mode: capture real device GPS as the trip's official start point
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setStartTripGpsError({ kind: 'unsupported', pendingWaypoints: finalWaypoints });
+      return;
+    }
+
+    setStartTripGpsError(null);
+    setIsAcquiringStartGps(true);
+
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const gpsLat = position.coords.latitude;
+        const gpsLng = position.coords.longitude;
+        const gpsOriginName = 'Titik Mulai GPS Perangkat';
+
+        setFormDeparture((prev) => ({
+          ...prev,
+          name: gpsOriginName,
+          address: `Koordinat GPS (${gpsLat.toFixed(5)}, ${gpsLng.toFixed(5)})`,
+          lat: gpsLat,
+          lng: gpsLng,
+          isGps: true,
+        }));
+
+        // Persist captured start point to backend itinerary if saved
+        const targetItinId = activeItinerary?.id;
+        if (targetItinId && getAuthToken()) {
+          try {
+            await updateItinerary(targetItinId, {
+              departure_lat: gpsLat,
+              departure_lng: gpsLng,
+              departure_name: gpsOriginName,
+            });
+          } catch (e) {
+            console.warn('Failed syncing Strict GPS start point to backend itinerary:', e);
+          }
+        }
+
+        setTripStartTime(timeStr);
+        const newActive: ActiveTripData = {
+          itineraryId: targetItinId,
+          title: summaryTitle,
+          originName: gpsOriginName,
+          originLat: gpsLat,
+          originLng: gpsLng,
+          startTime: timeStr,
+          waypoints: finalWaypoints,
+          currentStopIndex: 0,
+          status: 'in_progress',
+        };
+        setActiveTrip(newActive);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(getUserActiveTripKey(), JSON.stringify(newActive));
+        }
+        setIsAcquiringStartGps(false);
+        showToast('Titik awal GPS dikunci! Memulai perjalanan...', 'success');
+        setCurrentScreen('active-trip');
+      },
+      (err) => {
+        setIsAcquiringStartGps(false);
+        setStartTripGpsError({
+          kind: classifyGeolocationError(err),
+          pendingWaypoints: finalWaypoints,
+        });
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 12000,
+        maximumAge: 0,
+      }
+    );
+  };
+
   return (
     <MobileShell activeScreen="itinerary">
       {toast && (
@@ -290,6 +405,7 @@ export default function RencanaPage() {
       {currentScreen === 'departure-location' && (
         <DepartureLocationScreen
           initialLocation={formDeparture}
+          strictGpsEnabled={strictGpsEnabled}
           onBack={() => setCurrentScreen('itinerary')}
           onNavigateToHome={() => router.push('/home')}
           onNavigateToMap={() => router.push('/map')}
@@ -338,6 +454,7 @@ export default function RencanaPage() {
           planTitle={summaryTitle}
           waypoints={summaryWaypoints}
           isAlreadySaved={Boolean(activeItinerary?.id)}
+          strictGpsEnabled={strictGpsEnabled}
           onBack={() => setCurrentScreen(activeItinerary ? 'itinerary' : 'destination-selection')}
           onEditDestinations={(currentWaypoints) => {
             const existingFromRaw = activeItinerary
@@ -440,30 +557,7 @@ export default function RencanaPage() {
             setCurrentScreen('saved-plan');
           }}
           onStartTrip={(activeWaypoints?: RouteWaypoint[]) => {
-            const now = new Date();
-            const timeStr = `${now.getHours().toString().padStart(2, '0')}.${now.getMinutes().toString().padStart(2, '0')} WIB`;
-            setTripStartTime(timeStr);
-            const finalWaypoints =
-              activeWaypoints && activeWaypoints.length > 0
-                ? activeWaypoints
-                : summaryWaypoints || [];
-            const newActive: ActiveTripData = {
-              itineraryId: activeItinerary?.id,
-              title: summaryTitle,
-              originName: summaryOriginName,
-              originLat: summaryOriginLat,
-              originLng: summaryOriginLng,
-              startTime: timeStr,
-              waypoints: finalWaypoints,
-              currentStopIndex: 0,
-              status: 'in_progress',
-            };
-            setActiveTrip(newActive);
-            if (typeof window !== 'undefined') {
-              localStorage.setItem(getUserActiveTripKey(), JSON.stringify(newActive));
-            }
-            showToast('Memulai perjalanan! Membuka panduan rute...', 'info');
-            setCurrentScreen('active-trip');
+            void launchActiveTrip(activeWaypoints);
           }}
           onNavigateToHome={() => router.push('/home')}
           onNavigateToMap={() => router.push('/map')}
@@ -485,26 +579,7 @@ export default function RencanaPage() {
           waypoints={summaryWaypoints}
           onBackToRencana={() => setCurrentScreen('itinerary')}
           onStartTrip={() => {
-            const now = new Date();
-            const timeStr = `${now.getHours().toString().padStart(2, '0')}.${now.getMinutes().toString().padStart(2, '0')} WIB`;
-            setTripStartTime(timeStr);
-            const newActive: ActiveTripData = {
-              itineraryId: activeItinerary?.id,
-              title: summaryTitle,
-              originName: summaryOriginName,
-              originLat: summaryOriginLat,
-              originLng: summaryOriginLng,
-              startTime: timeStr,
-              waypoints: summaryWaypoints || [],
-              currentStopIndex: 0,
-              status: 'in_progress',
-            };
-            setActiveTrip(newActive);
-            if (typeof window !== 'undefined') {
-              localStorage.setItem(getUserActiveTripKey(), JSON.stringify(newActive));
-            }
-            showToast('Memulai perjalanan! Membuka panduan rute...', 'info');
-            setCurrentScreen('active-trip');
+            void launchActiveTrip(summaryWaypoints);
           }}
           onNavigateToHome={() => router.push('/home')}
           onNavigateToMap={() => router.push('/map')}
@@ -518,6 +593,9 @@ export default function RencanaPage() {
       {/* 6. Perjalanan Aktif */}
       {currentScreen === 'active-trip' && (
         <ActiveTripScreen
+          itineraryId={activeTrip?.itineraryId ?? activeItinerary?.id}
+          strictGpsEnabled={strictGpsEnabled}
+          checkinRadiusMeters={checkinRadiusMeters}
           originName={activeTrip?.originName || summaryOriginName}
           originLat={activeTrip?.originLat || summaryOriginLat}
           originLng={activeTrip?.originLng || summaryOriginLng}
@@ -667,6 +745,36 @@ export default function RencanaPage() {
           onWishlistClick={() => router.push('/home?tab=wishlist')}
           wishlistCount={favoritCount}
         />
+      )}
+      {/* Strict GPS Start-Point Loading & Error Alert Modal */}
+      {(isAcquiringStartGps || startTripGpsError) && (
+        <div className="fixed inset-0 z-[9999] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-[400px]">
+            {isAcquiringStartGps ? (
+              <div className="bg-white rounded-2xl p-6 shadow-2xl border border-gray-100 flex flex-col items-center text-center gap-3">
+                <div className="w-12 h-12 rounded-full bg-[#EEF0FF] text-[#4941EC] flex items-center justify-center animate-pulse">
+                  <svg className="w-6 h-6 animate-spin" viewBox="0 0 24 24" fill="none">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+                  </svg>
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">Mengunci Titik Awal GPS...</h3>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Mode Strict GPS aktif. Mengambil koordinat perangkat sebagai titik mulai perjalanan Anda.
+                  </p>
+                </div>
+              </div>
+            ) : startTripGpsError ? (
+              <GpsStatusAlert
+                kind={startTripGpsError.kind}
+                contextLabel="memulai perjalanan dan merekam titik awal"
+                onRetry={() => void launchActiveTrip(startTripGpsError.pendingWaypoints)}
+                onClose={() => setStartTripGpsError(null)}
+              />
+            ) : null}
+          </div>
+        </div>
       )}
     </MobileShell>
   );

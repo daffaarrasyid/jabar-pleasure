@@ -4,6 +4,7 @@ use App\Http\Controllers\AdminDashboardController;
 use App\Http\Controllers\AdminMediaController;
 use App\Http\Controllers\AdminUserController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CheckInController;
 use App\Http\Controllers\DestinationController;
 use App\Http\Controllers\FeedbackController;
 use App\Http\Controllers\ItineraryController;
@@ -11,6 +12,7 @@ use App\Http\Controllers\JournalMediaController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PoiSubmissionController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\SystemSettingController;
 use App\Http\Controllers\UserBehaviorLogController;
 use App\Http\Controllers\WishlistController;
 use Illuminate\Http\Request;
@@ -31,6 +33,7 @@ Route::get('/categories', [AuthController::class, 'categories']);
 Route::get('/regencies', [DestinationController::class, 'regencies']);
 Route::post('/submissions/resolve-gmaps', [PoiSubmissionController::class, 'resolveGmapsUrl']);
 Route::get('/help-center', [ProfileController::class, 'helpCenter']);
+Route::get('/settings/gps', [SystemSettingController::class, 'getGpsPolicy']);
 Route::post('/user/preferences', [AuthController::class, 'savePreferences']);
 
 /*
@@ -98,6 +101,7 @@ Route::middleware('auth:sanctum')->group(function () {
     */
     Route::post('/journal/upload', [JournalMediaController::class, 'upload']);
     Route::get('/itineraries/{id}/journal', [JournalMediaController::class, 'getByItinerary']);
+    Route::post('/check-ins', [CheckInController::class, 'store']);
     /*
     |--------------------------------------------------------------------------
     | Wishlist Endpoints (Authenticated)
@@ -154,6 +158,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::patch('/admin/users/{id}/role', [AdminUserController::class, 'updateRole']);
         Route::get('/admin/media', [AdminMediaController::class, 'index']);
         Route::delete('/admin/media/{id}', [AdminMediaController::class, 'destroy']);
+        Route::get('/admin/settings/gps', [SystemSettingController::class, 'getGpsPolicy']);
+        Route::put('/admin/settings/gps', [SystemSettingController::class, 'updateGpsPolicy']);
     });
 });
 
@@ -197,3 +203,4 @@ Route::post('/submissions-public', [PoiSubmissionController::class, 'store']);
 Route::get('/admin/submissions-public', [PoiSubmissionController::class, 'index']);
 Route::post('/admin/submissions-public/{id}/approve', [PoiSubmissionController::class, 'approve']);
 Route::post('/admin/submissions-public/{id}/reject', [PoiSubmissionController::class, 'reject']);
+Route::put('/admin/settings/gps-public', [SystemSettingController::class, 'updateGpsPolicy']);

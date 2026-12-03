@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import AppHeader from '@/components/layout/AppHeader';
 import BottomNav, { NavTabId } from '@/components/layout/BottomNav';
+import { useGpsPolicy } from '@/hooks/useGpsPolicy';
 
 const DepartureMapPicker = dynamic(
   () => import('@/components/itinerary/DepartureMapPicker'),
@@ -65,6 +66,7 @@ interface DepartureLocationScreenProps {
   onNavigateToRiwayat?: () => void;
   wishlistCount?: number;
   initialGpsActive?: boolean;
+  strictGpsEnabled?: boolean;
   className?: string;
 }
 
@@ -126,8 +128,11 @@ export default function DepartureLocationScreen({
   onNavigateToRiwayat,
   wishlistCount = 0,
   initialGpsActive = false,
+  strictGpsEnabled: strictGpsEnabledProp,
   className = '',
 }: DepartureLocationScreenProps) {
+  const { strictGpsEnabled: policyStrictGps } = useGpsPolicy();
+  const strictGpsEnabled = strictGpsEnabledProp ?? policyStrictGps;
   // State 1: GPS Active or Inactive
   const [isGpsActive, setIsGpsActive] = useState<boolean>(initialGpsActive);
   const [isActivatingGps, setIsActivatingGps] = useState<boolean>(false);
@@ -315,6 +320,17 @@ export default function DepartureLocationScreen({
   };
 
   const handleNextStep = () => {
+    if (strictGpsEnabled) {
+      onNext?.({
+        name: 'Lokasi GPS Perangkat',
+        address: 'Titik awal otomatis direkam dari GPS saat perjalanan dimulai',
+        regency: 'Jawa Barat',
+        isGps: true,
+        startDate: departureDate || undefined,
+      });
+      return;
+    }
+
     if (!selectedLocation) {
       if (searchQuery.trim()) {
         const customLoc = {
@@ -377,22 +393,26 @@ export default function DepartureLocationScreen({
               Titik keberangkatan
             </h1>
             <p className="text-xs text-gray-500 mt-0.5">
-              {isGpsActive
+              {strictGpsEnabled
+                ? 'Mode Strict GPS aktif — titik awal diambil otomatis saat perjalanan dimulai'
+                : isGpsActive
                 ? 'Dari mana petualanganmu dimulai?'
                 : 'Pilih lokasi lewat peta atau ketik alamat di Jawa Barat'}
             </p>
           </div>
 
-          {/* Quick toggle to test both states directly */}
-          <button
-            type="button"
-            onClick={() => (isGpsActive ? handleDeactivateGps() : handleActivateGps())}
-            className="text-[10px] text-gray-500 hover:text-[#4941EC] flex items-center gap-1 font-medium bg-white px-2.5 py-1 rounded-full border border-gray-200 shadow-2xs cursor-pointer shrink-0 mt-0.5"
-            title="Klik untuk beralih mode GPS Aktif / Nonaktif"
-          >
-            <RotateCcw className="w-2.5 h-2.5" />
-            <span>GPS: {isGpsActive ? 'Aktif' : 'Nonaktif'}</span>
-          </button>
+          {/* Quick toggle to test both states directly (hidden when Strict GPS is enforced) */}
+          {!strictGpsEnabled && (
+            <button
+              type="button"
+              onClick={() => (isGpsActive ? handleDeactivateGps() : handleActivateGps())}
+              className="text-[10px] text-gray-500 hover:text-[#4941EC] flex items-center gap-1 font-medium bg-white px-2.5 py-1 rounded-full border border-gray-200 shadow-2xs cursor-pointer shrink-0 mt-0.5"
+              title="Klik untuk beralih mode GPS Aktif / Nonaktif"
+            >
+              <RotateCcw className="w-2.5 h-2.5" />
+              <span>GPS: {isGpsActive ? 'Aktif' : 'Nonaktif'}</span>
+            </button>
+          )}
         </div>
 
         {/* Step Wizard Bar (3 steps: Keberangkatan, Destinasi, Ringkasan) */}
@@ -415,6 +435,29 @@ export default function DepartureLocationScreen({
           </div>
         </div>
 
+        {/* Strict GPS Notice Card vs Manual Departure Picker */}
+        {strictGpsEnabled ? (
+          <div className="bg-white rounded-2xl p-4 border border-[#4941EC]/25 shadow-2xs mb-3.5 flex flex-col gap-2.5">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#EEF0FF] text-[#4941EC] flex items-center justify-center shrink-0">
+                <Compass className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#4941EC] bg-[#EEF0FF] px-2 py-0.5 rounded-full mb-1">
+                  Mode Strict GPS Aktif
+                </span>
+                <h3 className="text-xs sm:text-sm font-bold text-gray-900">
+                  Titik Awal Otomatis dari GPS Perangkat
+                </h3>
+                <p className="text-[11px] text-gray-500 leading-relaxed mt-1">
+                  Penentuan lokasi keberangkatan secara manual sedang dinonaktifkan oleh Admin. Titik mulai (<em>start point</em>) akan direkam langsung dari GPS perangkat Anda saat menekan tombol{' '}
+                  <span className="font-semibold text-gray-700">Mulai Perjalanan</span>.
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
         {/* Realtime Search Input Box */}
         <div className="relative mb-3">
           <div className="relative flex items-center bg-white rounded-xl border border-gray-200 px-3.5 py-2.5 shadow-2xs focus-within:border-[#4941EC] focus-within:ring-2 focus-within:ring-[#4941EC]/15 transition-all">
@@ -613,6 +656,9 @@ export default function DepartureLocationScreen({
           </div>
         )}
 
+          </>
+        )}
+
         {/* Optional Departure Date & Real Device Reminder Section */}
         <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-2xs mb-3.5 space-y-3">
           <div className="flex items-center gap-2">
@@ -667,9 +713,11 @@ export default function DepartureLocationScreen({
         <button
           type="button"
           onClick={handleNextStep}
-          disabled={!selectedLocation && !searchQuery.trim()}
+          disabled={!strictGpsEnabled && !selectedLocation && !searchQuery.trim()}
           className={`w-full py-3.5 bg-[#4941EC] hover:bg-[#3D35D9] active:scale-[0.99] text-white font-semibold text-sm rounded-xl flex items-center justify-center shadow-md shadow-[#4941EC]/25 transition-all cursor-pointer ${
-            !selectedLocation && !searchQuery.trim() ? 'opacity-50 cursor-not-allowed' : ''
+            !strictGpsEnabled && !selectedLocation && !searchQuery.trim()
+              ? 'opacity-50 cursor-not-allowed'
+              : ''
           }`}
         >
           <span>Lanjut pilih destinasi</span>

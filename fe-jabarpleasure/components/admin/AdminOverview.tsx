@@ -28,6 +28,7 @@ import InspectionModal, {
 } from './InspectionModal';
 import AdminPoiSpreadMapModal from './AdminPoiSpreadMapModal';
 import AdminBehaviorLogsModal from './AdminBehaviorLogsModal';
+import AdminGpsSettingsCard from './AdminGpsSettingsCard';
 import {
   getAdminOverviewMetrics,
   getAdminSubmissions,
@@ -463,6 +464,9 @@ export default function AdminOverview({
           </div>
         </div>
       </div>
+
+      {/* Strict GPS Policy & Check-In Geofence Radius Control */}
+      <AdminGpsSettingsCard />
 
       {/* Two Large Side-by-Side Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

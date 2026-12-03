@@ -86,7 +86,10 @@ export default function ProfileScreen({
   // Modals state
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [isTravelPrefsOpen, setIsTravelPrefsOpen] = useState(false);
-  const [isPrivacySecurityOpen, setIsPrivacySecurityOpen] = useState(false);
+  const [isPrivacySecurityOpen, setIsPrivacySecurityOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('open') === 'privacy';
+  });
   const [isHelpCenterOpen, setIsHelpCenterOpen] = useState(false);
   const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
   const [showNotificationConfirm, setShowNotificationConfirm] = useState(false);
