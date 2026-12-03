@@ -164,12 +164,14 @@ async function buildTimelapseFromLocalTrip(trip: TripItem): Promise<TimelapseDat
       category: dest.category || 'Wisata Jawa Barat',
       coordinates: [lng, lat],
       is_start_point: false,
-      media: (dest.photos || []).map((p, idx) => ({
-        id: `${dest.id}-${idx}`,
-        type: p.isVideo ? 'video' : 'image',
-        url: p.url,
-        caption: p.caption,
-      })),
+      media: (dest.photos || [])
+        .filter((p) => Boolean(p?.url && p.url.trim() !== '' && !p.url.startsWith('blob:')))
+        .map((p, idx) => ({
+          id: `${dest.id}-${idx}`,
+          type: (p.isVideo ? 'video' : 'image') as 'image' | 'video',
+          url: p.url,
+          caption: p.caption,
+        })),
     });
   }
 
@@ -218,7 +220,7 @@ function alignBackendStopsWithHistory(
   const alignedStops: TimelapseStop[] = [];
   for (const histDest of localTrip.destinations) {
     const localMedia = (histDest.photos || [])
-      .filter((p) => Boolean(p?.url))
+      .filter((p) => Boolean(p?.url && p.url.trim() !== '' && !p.url.startsWith('blob:')))
       .map((p, idx) => ({
         id: `${histDest.id}-local-${idx}`,
         type: (p.isVideo ? 'video' : 'image') as 'image' | 'video',

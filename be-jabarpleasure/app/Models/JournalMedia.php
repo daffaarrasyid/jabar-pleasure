@@ -40,7 +40,16 @@ class JournalMedia extends Model
      */
     public function getUrlAttribute(): string
     {
-        if (str_starts_with($this->file_path, 'http://') || str_starts_with($this->file_path, 'https://')) {
+        // Convert local Laravel asset URLs to relative /storage/... so Next.js same-origin proxy serves them cleanly (including Canvas recording)
+        if (preg_match('#^https?://(127\.0\.0\.1|localhost)(:\d+)?(/storage/.+)$#i', $this->file_path, $m)) {
+            return $m[3];
+        }
+
+        if (
+            str_starts_with($this->file_path, 'http://') ||
+            str_starts_with($this->file_path, 'https://') ||
+            str_starts_with($this->file_path, '/storage/')
+        ) {
             return $this->file_path;
         }
 

@@ -903,6 +903,7 @@ export default function Timelapse3DPlayer({
               activeStopIndex: currentStopIndexRef.current,
               activeArrivalStop: activeStopRef.current,
               carCoord: carCoordRef.current,
+              carBearing: currentBearingRef.current,
               progressRatio: stageRef.current === 'FINISH_CELEBRATION' ? 1 : ratio,
             };
           },

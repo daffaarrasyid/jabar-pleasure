@@ -9,6 +9,7 @@ export interface TimelapseRecorderFrameState {
   activeStopIndex: number;
   activeArrivalStop: TimelapseStop | null;
   carCoord: [number, number] | null;
+  carBearing?: number;
   progressRatio: number;
 }
 
@@ -144,6 +145,19 @@ export class TimelapseVideoRecorder {
   private fps: number;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D | null;
+  private mapSnapshotCanvas: HTMLCanvasElement;
+  private mapSnapshotCtx: CanvasRenderingContext2D | null;
+  private hasMapSnapshot = false;
+  private useReadPixelsFallback = false;
+  private hasCheckedMapReadback = false;
+  private readbackCanvas: HTMLCanvasElement | null = null;
+  private readbackCtx: CanvasRenderingContext2D | null = null;
+  private readbackImageData: ImageData | null = null;
+  private readbackBuffer: Uint8Array | null = null;
+  private carReadbackCanvas: HTMLCanvasElement | null = null;
+  private carReadbackCtx: CanvasRenderingContext2D | null = null;
+  private carReadbackImageData: ImageData | null = null;
+  private carReadbackBuffer: Uint8Array | null = null;
   private recorder: MediaRecorder | null = null;
   private stream: MediaStream | null = null;
   private chunks: BlobPart[] = [];
@@ -162,8 +176,164 @@ export class TimelapseVideoRecorder {
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.width;
     this.canvas.height = this.height;
-    this.ctx = this.canvas.getContext('2d');
+    Object.assign(this.canvas.style, {
+      position: 'fixed',
+      left: '-9999px',
+      top: '-9999px',
+      width: `${this.width}px`,
+      height: `${this.height}px`,
+      opacity: '0.001',
+      pointerEvents: 'none',
+      zIndex: '-1',
+    });
+    this.ctx = this.canvas.getContext('2d', { alpha: false });
+
+    this.mapSnapshotCanvas = document.createElement('canvas');
+    this.mapSnapshotCanvas.width = this.width;
+    this.mapSnapshotCanvas.height = this.height;
+    this.mapSnapshotCtx = this.mapSnapshotCanvas.getContext('2d', { willReadFrequently: true });
   }
+
+  private hasVisiblePixels(ctx: CanvasRenderingContext2D, w: number, h: number): boolean {
+    try {
+      const samplePoints = [
+        [Math.floor(w * 0.5), Math.floor(h * 0.5)],
+        [Math.floor(w * 0.25), Math.floor(h * 0.25)],
+        [Math.floor(w * 0.75), Math.floor(h * 0.25)],
+        [Math.floor(w * 0.25), Math.floor(h * 0.75)],
+        [Math.floor(w * 0.75), Math.floor(h * 0.75)],
+      ];
+      for (const [x, y] of samplePoints) {
+        const px = ctx.getImageData(x, y, 1, 1).data;
+        if (px[3] > 0 && (px[0] > 2 || px[1] > 2 || px[2] > 2)) {
+          return true;
+        }
+      }
+    } catch {
+      return true;
+    }
+    return false;
+  }
+
+  private drawWebGLViaReadPixels(
+    webglCanvas: HTMLCanvasElement,
+    destCtx: CanvasRenderingContext2D,
+    destX: number,
+    destY: number,
+    destW: number,
+    destH: number,
+    isCar: boolean
+  ): boolean {
+    const gl = (webglCanvas.getContext('webgl2') ||
+      webglCanvas.getContext('webgl')) as WebGL2RenderingContext | WebGLRenderingContext | null;
+    if (!gl) return false;
+
+    const w = gl.drawingBufferWidth || webglCanvas.width;
+    const h = gl.drawingBufferHeight || webglCanvas.height;
+    if (!w || !h) return false;
+
+    try {
+      let tmpCanvas = isCar ? this.carReadbackCanvas : this.readbackCanvas;
+      let tmpCtx = isCar ? this.carReadbackCtx : this.readbackCtx;
+      let imgData = isCar ? this.carReadbackImageData : this.readbackImageData;
+      let buf = isCar ? this.carReadbackBuffer : this.readbackBuffer;
+
+      if (!tmpCanvas || tmpCanvas.width !== w || tmpCanvas.height !== h || !tmpCtx || !imgData || !buf) {
+        tmpCanvas = document.createElement('canvas');
+        tmpCanvas.width = w;
+        tmpCanvas.height = h;
+        tmpCtx = tmpCanvas.getContext('2d');
+        if (!tmpCtx) return false;
+        imgData = tmpCtx.createImageData(w, h);
+        buf = new Uint8Array(w * h * 4);
+        if (isCar) {
+          this.carReadbackCanvas = tmpCanvas;
+          this.carReadbackCtx = tmpCtx;
+          this.carReadbackImageData = imgData;
+          this.carReadbackBuffer = buf;
+        } else {
+          this.readbackCanvas = tmpCanvas;
+          this.readbackCtx = tmpCtx;
+          this.readbackImageData = imgData;
+          this.readbackBuffer = buf;
+        }
+      }
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      imgData.data.set(buf);
+      tmpCtx.putImageData(imgData, 0, 0);
+
+      // Flip vertically because WebGL origin (0,0) is bottom-left while 2D Canvas is top-left
+      destCtx.save();
+      destCtx.translate(destX, destY + destH);
+      destCtx.scale(1, -1);
+      destCtx.drawImage(tmpCanvas, 0, 0, w, h, 0, 0, destW, destH);
+      destCtx.restore();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private handleMapRender = (): void => {
+    const map = this.options.map;
+    const snapCtx = this.mapSnapshotCtx;
+    if (!map || !snapCtx) return;
+
+    const mapCanvas = map.getCanvas();
+    if (!mapCanvas || mapCanvas.width === 0 || mapCanvas.height === 0) return;
+
+    const outW = this.width;
+    const outH = this.height;
+    const mapCssW = mapCanvas.clientWidth || mapCanvas.width || outW;
+    const mapCssH = mapCanvas.clientHeight || mapCanvas.height || outH;
+    const srcW = mapCanvas.width;
+    const srcH = mapCanvas.height;
+
+    const scale = Math.max(outW / mapCssW, outH / mapCssH);
+    const drawW = mapCssW * scale;
+    const drawH = mapCssH * scale;
+    const offsetX = (outW - drawW) / 2;
+    const offsetY = (outH - drawH) / 2;
+
+    try {
+      snapCtx.clearRect(0, 0, outW, outH);
+
+      if (this.useReadPixelsFallback) {
+        if (this.drawWebGLViaReadPixels(mapCanvas, snapCtx, offsetX, offsetY, drawW, drawH, false)) {
+          this.hasMapSnapshot = true;
+        }
+        return;
+      }
+
+      snapCtx.drawImage(mapCanvas, 0, 0, srcW, srcH, offsetX, offsetY, drawW, drawH);
+
+      // Verify on initial frames that drawImage(webgl2Canvas) actually copied visible pixels
+      if (!this.hasCheckedMapReadback) {
+        const visible = this.hasVisiblePixels(snapCtx, outW, outH);
+        if (!visible) {
+          snapCtx.clearRect(0, 0, outW, outH);
+          const ok = this.drawWebGLViaReadPixels(mapCanvas, snapCtx, offsetX, offsetY, drawW, drawH, false);
+          if (ok && this.hasVisiblePixels(snapCtx, outW, outH)) {
+            this.useReadPixelsFallback = true;
+            this.hasCheckedMapReadback = true;
+            this.hasMapSnapshot = true;
+            return;
+          }
+        } else {
+          this.hasCheckedMapReadback = true;
+        }
+      }
+
+      this.hasMapSnapshot = true;
+    } catch {
+      if (this.drawWebGLViaReadPixels(mapCanvas, snapCtx, offsetX, offsetY, drawW, drawH, false)) {
+        this.useReadPixelsFallback = true;
+        this.hasMapSnapshot = true;
+      }
+    }
+  };
 
   public async preloadStopMedia(stops: TimelapseStop[]): Promise<void> {
     const urls = new Set<string>();
@@ -200,6 +370,17 @@ export class TimelapseVideoRecorder {
 
     const initialState = this.options.getFrameState();
     await this.preloadStopMedia(initialState.stops);
+
+    // Attach compositor canvas to DOM (hidden) so Chromium's GPU compositor flushes WebGL->2D frames for captureStream
+    if (typeof document !== 'undefined' && !this.canvas.parentNode) {
+      document.body.appendChild(this.canvas);
+    }
+
+    // Hook synchronously into MapLibre's render event so WebGL framebuffer is captured before buffer swap
+    this.hasMapSnapshot = false;
+    this.options.map.on('render', this.handleMapRender);
+    this.options.map.triggerRepaint();
+    this.handleMapRender();
 
     this.chunks = [];
     this.stream = this.canvas.captureStream(this.fps);
@@ -250,7 +431,7 @@ export class TimelapseVideoRecorder {
     ctx.fillStyle = '#0B0F19';
     ctx.fillRect(0, 0, outW, outH);
 
-    // 2. MapLibre GL canvas with aspect-preserving cover fit
+    // 2. MapLibre GL canvas with aspect-preserving cover fit (prefer synchronous render-event snapshot)
     const mapCanvas = map.getCanvas();
     const mapCssW = mapCanvas.clientWidth || mapCanvas.width || outW;
     const mapCssH = mapCanvas.clientHeight || mapCanvas.height || outH;
@@ -264,7 +445,11 @@ export class TimelapseVideoRecorder {
     const offsetY = (outH - drawH) / 2;
 
     try {
-      ctx.drawImage(mapCanvas, 0, 0, srcW, srcH, offsetX, offsetY, drawW, drawH);
+      if (this.hasMapSnapshot) {
+        ctx.drawImage(this.mapSnapshotCanvas, 0, 0, outW, outH);
+      } else if (srcW > 0 && srcH > 0) {
+        ctx.drawImage(mapCanvas, 0, 0, srcW, srcH, offsetX, offsetY, drawW, drawH);
+      }
     } catch {
       // Ignore transient WebGL read error
     }
@@ -309,25 +494,43 @@ export class TimelapseVideoRecorder {
       ctx.restore();
     });
 
-    // 4. Draw 3D Car Marker canvas
+    // 4. Draw 3D Car Marker canvas (rotated relative to map bearing, using readPixels fallback if needed)
     const carCanvas = getCarCanvas();
-    if (carCanvas && state.carCoord && state.phase !== 'INTRO_JABAR') {
+    if (carCanvas && carCanvas.width > 0 && carCanvas.height > 0 && state.carCoord && state.phase !== 'INTRO_JABAR') {
       const carPos = projectToOutput(state.carCoord);
-      const carCssW = parseFloat(carCanvas.style.width) || 126;
-      const carCssH = parseFloat(carCanvas.style.height) || 126;
+      const carCssW = parseFloat(carCanvas.style.width) || 92;
+      const carCssH = parseFloat(carCanvas.style.height) || 92;
       const carDrawW = carCssW * scale;
       const carDrawH = carCssH * scale;
+      const relativeAngleRad = (((state.carBearing ?? 0) - map.getBearing()) * Math.PI) / 180;
+
+      ctx.save();
+      ctx.translate(carPos.x, carPos.y);
+      ctx.rotate(relativeAngleRad);
       try {
-        ctx.drawImage(
-          carCanvas,
-          carPos.x - carDrawW / 2,
-          carPos.y - carDrawH / 2,
-          carDrawW,
-          carDrawH
-        );
+        if (this.useReadPixelsFallback) {
+          this.drawWebGLViaReadPixels(
+            carCanvas,
+            ctx,
+            -carDrawW / 2,
+            -carDrawH / 2,
+            carDrawW,
+            carDrawH,
+            true
+          );
+        } else {
+          ctx.drawImage(
+            carCanvas,
+            -carDrawW / 2,
+            -carDrawH / 2,
+            carDrawW,
+            carDrawH
+          );
+        }
       } catch {
         // ignore transient draw error
       }
+      ctx.restore();
     }
 
     // 5. Top HUD gradient + trip badge & title
@@ -699,11 +902,22 @@ export class TimelapseVideoRecorder {
   }
 
   private cleanup(): void {
+    try {
+      this.options.map.off('render', this.handleMapRender);
+    } catch {
+      // ignore if map already removed
+    }
+    if (this.canvas.parentNode) {
+      this.canvas.parentNode.removeChild(this.canvas);
+    }
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
     }
     this.recorder = null;
     this.chunks = [];
+    this.hasMapSnapshot = false;
+    this.useReadPixelsFallback = false;
+    this.hasCheckedMapReadback = false;
   }
 }

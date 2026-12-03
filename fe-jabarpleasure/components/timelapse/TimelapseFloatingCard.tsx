@@ -34,7 +34,7 @@ export default function TimelapseFloatingCard({
   const [timeLeft, setTimeLeft] = useState(autoAdvanceSeconds);
   const [isPaused, setIsPaused] = useState(false);
   const [activeMediaIdx, setActiveMediaIdx] = useState(0);
-  const [failedMediaUrls, setFailedMediaUrls] = useState<Record<string, boolean>>({});
+  const [verifiedImageUrls, setVerifiedImageUrls] = useState<Record<string, boolean>>({});
   const onAdvanceRef = useRef(onAdvance);
 
   useEffect(() => {
@@ -47,14 +47,36 @@ export default function TimelapseFloatingCard({
     setTimeLeft(autoAdvanceSeconds);
     setIsPaused(false);
     setActiveMediaIdx(0);
-    setFailedMediaUrls({});
+    setVerifiedImageUrls({});
+
+    if (!Array.isArray(stop.media) || stop.media.length === 0) return;
+
+    let cancelled = false;
+    stop.media.forEach((m) => {
+      if (!m || !m.url || m.type === 'video' || m.url.startsWith('blob:')) return;
+      const img = new window.Image();
+      img.onload = () => {
+        if (!cancelled && img.naturalWidth > 0) {
+          setVerifiedImageUrls((prev) => (prev[m.url] ? prev : { ...prev, [m.url]: true }));
+        }
+      };
+      img.src = m.url;
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [stop, autoAdvanceSeconds]);
 
-  // Cycle through multiple user-uploaded destination photos while the popup is visible
+  // Only show media items that are actually uploaded & loadable (never render an empty image box)
   const validMediaList = React.useMemo(() => {
     if (!stop || !Array.isArray(stop.media)) return [];
-    return stop.media.filter((m) => m && m.url && !failedMediaUrls[m.url]);
-  }, [stop, failedMediaUrls]);
+    return stop.media.filter((m) => {
+      if (!m || !m.url || m.url.trim() === '' || m.url.startsWith('blob:')) return false;
+      if (m.type === 'video') return true;
+      return Boolean(verifiedImageUrls[m.url]);
+    });
+  }, [stop, verifiedImageUrls]);
 
   useEffect(() => {
     if (!stop || isPaused || validMediaList.length <= 1) return;
@@ -148,7 +170,11 @@ export default function TimelapseFloatingCard({
                   fill
                   unoptimized
                   onError={() => {
-                    setFailedMediaUrls((prev) => ({ ...prev, [activeMedia.url]: true }));
+                    setVerifiedImageUrls((prev) => {
+                      const next = { ...prev };
+                      delete next[activeMedia.url];
+                      return next;
+                    });
                   }}
                   className="object-cover"
                   sizes="320px"
