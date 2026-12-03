@@ -109,11 +109,45 @@ export async function fetchApi<T = any>(
   }
 
   const url = cleanEndpoint.startsWith('/api') ? cleanEndpoint : `/api${cleanEndpoint}`;
+  const method = (options.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 3 : 1;
 
-  const response = await fetch(url, {
-    ...options,
-    headers,
-  });
+  let response: Response | null = null;
+  let lastNetworkError: unknown = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...options,
+        headers,
+      });
+
+      const contentType = res.headers.get('content-type') || '';
+      const isTransientProxyError =
+        method === 'GET' &&
+        res.status >= 500 &&
+        !contentType.includes('application/json');
+
+      if (isTransientProxyError && attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 350));
+        continue;
+      }
+
+      response = res;
+      break;
+    } catch (err) {
+      lastNetworkError = err;
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 350));
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (!response) {
+    throw lastNetworkError ?? new Error('Gagal terhubung ke server.');
+  }
 
   const data = await response.json().catch(() => ({
     status: 'error',
